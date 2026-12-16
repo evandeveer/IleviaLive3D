@@ -1,0 +1,276 @@
+:root {
+  --bg: rgba(20, 22, 28, .82);
+  --text: #f4f5f7;
+  --muted: #a9adb8;
+  --accent: #4c8dff;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #dfe6ee; overflow: hidden; }
+#map { position: absolute; inset: 0; width: 100%; height: 100vh; height: 100dvh; }
+
+#hud, #controls {
+  position: absolute; left: 12px; right: 12px; z-index: 2;
+  color: var(--text); background: var(--bg);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  border-radius: 14px; box-shadow: 0 6px 24px rgba(0, 0, 0, .25);
+}
+
+/* Tableau de bord en haut */
+#hud {
+  top: 12px; margin: 0 auto; max-width: 560px;
+  display: grid; grid-template-columns: 1fr auto; grid-template-areas: "line speed" "next speed";
+  gap: 4px 16px; padding: 10px 14px;
+}
+.hud-line { grid-area: line; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); min-width: 0; }
+.hud-line #direction { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.badge { font-weight: 800; font-size: 13px; padding: 2px 7px; border-radius: 6px; background: #888; color: #fff; }
+.hud-next { grid-area: next; display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.hud-next .label { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.hud-next strong { font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hud-next .muted { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.hud-speed { grid-area: speed; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.hud-speed strong { font-size: 30px; line-height: 1; font-variant-numeric: tabular-nums; }
+.hud-speed span { font-size: 11px; color: var(--muted); }
+
+/* Commandes en bas */
+#controls {
+  bottom: 12px; bottom: max(12px, env(safe-area-inset-bottom));
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px;
+  margin: 0 auto; max-width: 900px;
+}
+#controls label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+select, button {
+  font: inherit; font-size: 13px; color: var(--text);
+  background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .15);
+  border-radius: 8px; padding: 6px 10px; cursor: pointer;
+}
+select option { color: #111; }
+button:hover { background: rgba(255, 255, 255, .18); }
+.seg { display: inline-flex; border-radius: 8px; overflow: hidden; }
+.seg button { border-radius: 0; border-right-width: 0; }
+.seg button:first-child { border-radius: 8px 0 0 8px; }
+.seg button:last-child { border-radius: 0 8px 8px 0; border-right-width: 1px; }
+.seg button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); }
+#progress { flex: 1 1 160px; accent-color: var(--accent); }
+
+@media (max-width: 600px) {
+  #hud { grid-template-columns: 1fr auto; padding: 8px 12px; }
+  .hud-next strong { font-size: 16px; }
+  #controls { gap: 6px; padding: 8px; }
+  select, button { padding: 6px 8px; }
+}
+
+/* Attribution MapLibre / OpenStreetMap au-dessus des commandes */
+.maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { bottom: 120px; }
+
+/* Modes : certaines commandes n'existent qu'en direct ou qu'en simulation */
+body[data-mode="live"] .sim-only, body[data-mode="sim"] .live-only { display: none !important; }
+#busSelect { max-width: min(360px, 60vw); }
+.seg button[data-mode="live"][aria-pressed="true"] { background: #d93a3a; border-color: #d93a3a; }
+
+/* Retard dans l'en-tête */
+.delay { margin-left: auto; font-size: 12px; font-weight: 600; padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
+.delay:empty { display: none; }
+.delay.ok { background: rgba(52, 168, 83, .25); color: #8fe0a6; }
+.delay.late { background: rgba(234, 67, 53, .25); color: #ffaaa2; }
+.delay.theo { background: rgba(255, 255, 255, .1); color: var(--muted); }
+
+#message {
+  position: absolute; z-index: 2; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  max-width: 420px; margin: 0; padding: 14px 18px; text-align: center;
+  color: var(--text); background: var(--bg); border-radius: 12px; font-size: 14px;
+}
+
+/* ---------- Mini-carte ---------- */
+#minimapBox {
+  position: absolute; z-index: 2; left: 12px; bottom: 150px;
+  width: 180px; height: 180px; border-radius: 50%; overflow: hidden;
+  border: 3px solid rgba(255, 255, 255, .9); box-shadow: 0 6px 24px rgba(0, 0, 0, .3);
+  transition: width .25s, height .25s, border-radius .25s;
+}
+#minimapBox.big { width: min(520px, calc(100vw - 24px)); height: min(420px, 55vh); border-radius: 14px; }
+#minimap { position: absolute; inset: 0; }
+#minimapBus {
+  position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none;
+  border-left: 8px solid transparent; border-right: 8px solid transparent; border-bottom: 18px solid #1c1f26;
+  filter: drop-shadow(0 0 2px #fff);
+}
+#minimapToggle {
+  position: absolute; right: 50%; bottom: 6px; transform: translateX(50%);
+  padding: 2px 8px; font-size: 14px; background: rgba(20, 22, 28, .75);
+}
+#minimapBox.big #minimapToggle { right: 8px; transform: none; }
+
+/* ---------- Prochains arrêts ---------- */
+#stopsPanel {
+  position: absolute; z-index: 2; right: 12px; top: 12px; width: 290px; max-height: calc(100vh - 190px);
+  overflow: auto; padding: 12px 14px; color: var(--text); background: var(--bg);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  border-radius: 14px; box-shadow: 0 6px 24px rgba(0, 0, 0, .25);
+}
+.progress { height: 5px; border-radius: 3px; background: rgba(255, 255, 255, .15); overflow: hidden; }
+#progressFill { height: 100%; width: 0; background: var(--accent); transition: width .6s; }
+#progressText { font-size: 12px; margin: 5px 0 8px; color: var(--muted); }
+#stopList { list-style: none; margin: 0; padding: 0; }
+#stopList li {
+  position: relative; display: grid; grid-template-columns: 16px 1fr auto auto; align-items: center; gap: 4px 8px;
+  padding: 6px 0; font-size: 14px;
+}
+#stopList li:not(.more)::before { /* trait vertical entre les arrêts */
+  content: ''; position: absolute; left: 7px; top: 0; bottom: 0; width: 2px; background: rgba(255, 255, 255, .25);
+}
+#stopList li:first-child::before { top: 50%; }
+#stopList .dot { position: relative; width: 12px; height: 12px; border-radius: 50%; background: var(--bg); border: 2px solid #fff; }
+#stopList .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#stopList .t { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
+#stopList .in { font-size: 12px; font-weight: 600; min-width: 54px; text-align: right; }
+#stopList li.passed { opacity: .4; }
+#stopList li.passed .dot { background: #fff; }
+#stopList li.next .name, #stopList li.here .name { font-weight: 700; }
+#stopList li.next .dot { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(76, 141, 255, .35); }
+#stopList li.here .dot { background: var(--accent); border-color: var(--accent); }
+#stopList li.more { display: block; color: var(--muted); font-size: 12px; padding-left: 24px; }
+#stopsPanel h3 { margin: 12px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+#connections { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+#connections li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; font-size: 13px; }
+#connections .dest { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#connections .when { font-weight: 600; font-variant-numeric: tabular-nums; }
+#connections .when.rt::before { content: '● '; color: #4fd17a; font-size: 9px; vertical-align: 2px; }
+#connections .none { display: block; color: var(--muted); }
+
+/* ---------- Annonce ---------- */
+#announce {
+  position: absolute; z-index: 3; left: 50%; top: 96px; transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 10px 22px; color: #1c1f26; background: #ffd34d; border-radius: 12px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .3); text-align: center; pointer-events: none;
+}
+#announce .small { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+#announce strong { font-size: 22px; }
+#announce.show { animation: pop .35s ease-out; }
+@keyframes pop { from { opacity: 0; transform: translate(-50%, -10px) scale(.95); } to { opacity: 1; transform: translate(-50%, 0); } }
+button[aria-pressed="true"]#voice { background: var(--accent); border-color: var(--accent); }
+
+/* ---------- Écrans moyens et petits : panneau des arrêts repliable ---------- */
+.narrow-only { display: none; }
+@media (max-width: 1100px) {
+  .narrow-only { display: inline-block; }
+  #stopsPanel { display: none; top: auto; bottom: 150px; }
+  #stopsPanel.open { display: block; }
+}
+@media (max-width: 600px) {
+  #minimapBox { width: 110px; height: 110px; bottom: auto; top: 96px; left: 10px; }
+  #minimapBox.big { top: 96px; height: 45vh; }
+  #stopsPanel { left: 10px; right: 10px; width: auto; bottom: 140px; max-height: 50vh; }
+  #announce { top: 220px; }
+  #announce strong { font-size: 18px; }
+}
+
+/* L'attribut hidden doit gagner sur display: flex */
+#announce[hidden], #message[hidden] { display: none; }
+
+/* Panneaux posés juste au-dessus du bandeau de commandes, quelle que soit sa hauteur */
+:root { --controls-h: 110px; }
+#minimapBox { bottom: calc(var(--controls-h) + 24px); }
+.maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { bottom: calc(var(--controls-h) + 16px); }
+#controls label { min-width: 0; max-width: 100%; }
+#controls select { min-width: 0; max-width: calc(100vw - 110px); text-overflow: ellipsis; }
+@media (max-width: 1100px) {
+  #stopsPanel { bottom: calc(var(--controls-h) + 24px); max-height: calc(100vh - var(--controls-h) - 140px); }
+}
+@media (max-width: 600px) {
+  #minimapBox { bottom: auto; }
+  #stopsPanel { bottom: calc(var(--controls-h) + 20px); max-height: calc(100vh - var(--controls-h) - 120px); }
+}
+
+/* Tunnel du métro : par-dessus la carte quand la rame est sous terre */
+#tunnel {
+  position: absolute; inset: 0; width: 100%; height: 100vh; height: 100dvh; z-index: 1;
+  opacity: 0; pointer-events: none; transition: opacity .45s;
+}
+body.underground #tunnel { opacity: 1; }
+
+/* Rendu photoréaliste (3D Google) : remplace la carte simplifiée */
+#photo { position: absolute; inset: 0; width: 100%; height: 100vh; height: 100dvh; display: none; }
+body.photo #photo { display: block; }
+body.photo #map canvas { visibility: hidden; }
+body.photo #light { display: none; }
+
+/* Icône ⓘ des mentions de la carte : discrète */
+.maplibregl-ctrl-attrib.maplibregl-compact:not(.maplibregl-compact-show) { opacity: .55; }
+.maplibregl-ctrl-attrib.maplibregl-compact:not(.maplibregl-compact-show):hover { opacity: 1; }
+
+/* Vue Derrière : calque transparent qui capte les glissements (inactif dans les autres vues) */
+#orbit { position: absolute; inset: 0; z-index: 1; pointer-events: none; touch-action: none; }
+body[data-view] #orbit { pointer-events: auto; cursor: grab; }
+#orbit.dragging { cursor: grabbing; }
+#orbitReset {
+  position: absolute; z-index: 2; right: 12px; bottom: calc(var(--controls-h, 110px) + 24px);
+  background: var(--bg); backdrop-filter: blur(8px);
+}
+
+
+/* Retour à la carte */
+.back { color: var(--text); text-decoration: none; font-size: 13px; padding: 6px 10px; border-radius: 8px; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.15); }
+
+/* iPhone : éviter l'encoche et la barre d'état (application en plein écran) */
+#hud { top: max(12px, env(safe-area-inset-top)); }
+#stopsPanel { top: max(12px, env(safe-area-inset-top)); }
+@media (max-width: 600px) {
+  #minimapBox, #minimapBox.big { top: calc(96px + env(safe-area-inset-top)); }
+  #announce { top: calc(220px + env(safe-area-inset-top)); }
+}
+
+/* ---------- Barre de commandes : ligne principale + réglages ---------- */
+#controls .bar, #controls .more { display: contents; } /* ordinateur : tout sur la même barre, comme avant */
+.short, .phone-only { display: none; }
+
+/* Comportement d'application (iPhone) : pas de rebond, pas de sélection ni de surbrillance au toucher */
+html, body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+#controls, #hud, #stopsPanel, #minimapBox { -webkit-user-select: none; user-select: none; }
+button, select, a, input { touch-action: manipulation; }
+
+@media (max-width: 700px) {
+  #controls {
+    left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right));
+    bottom: max(8px, env(safe-area-inset-bottom));
+    flex-direction: column; align-items: stretch; gap: 0; padding: 6px;
+  }
+  #controls .bar { display: flex; align-items: center; gap: 6px; }
+  #controls .bar .views { flex: 1; display: flex; }
+  #controls .bar .views button { flex: 1; padding: 9px 4px; }
+  #controls .bar > button, #controls .bar > a { padding: 9px 12px; font-size: 15px; }
+  .wide { display: none; }
+  .short, .phone-only { display: inline; }
+  #settingsToggle[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); }
+
+  /* Réglages : repliés, ouverts par ⚙ */
+  #controls .more { display: none; }
+  body.settings-open #controls .more {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, .12); max-height: 50vh; overflow-y: auto;
+  }
+  #controls .more .field { width: 100%; }
+  #controls .more .field select { flex: 1; max-width: none; padding: 8px; }
+  #controls .more .seg { flex: 1 1 45%; display: flex; }
+  #controls .more .seg button { flex: 1; padding: 8px 4px; }
+  #controls .more > button { flex: 1 1 30%; padding: 8px 6px; }
+  #controls .more #progress { flex: 1 1 100%; }
+
+  /* En-tête plus compact */
+  #hud { left: 8px; right: 8px; padding: 7px 10px; }
+  .hud-next strong { font-size: 15px; }
+  .hud-speed strong { font-size: 24px; }
+  #orbitReset { bottom: calc(var(--controls-h, 60px) + 16px); right: 8px; padding: 6px 10px; }
+}
+
+/* Téléphone : rien ne dépasse de la largeur de l'écran (les listes ont des intitulés longs) */
+@media (max-width: 700px) {
+  #controls { overflow: hidden; }
+  #controls .bar, body.settings-open #controls .more { width: 100%; min-width: 0; box-sizing: border-box; }
+  #controls .bar > *, #controls .more > *, #controls .seg > button { min-width: 0; }
+  #controls .seg > button, #controls .more > button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #controls .more .field { min-width: 0; }
+  #controls .more .field select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+}

@@ -1,0 +1,33 @@
+{
+  "hosting": {
+    "public": "public",
+    "ignore": [
+      "**/*.html",
+      "**/.*"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "function": {
+          "functionId": "app",
+          "region": "europe-west1"
+        }
+      }
+    ]
+  },
+  "functions": {
+    "source": ".",
+    "runtime": "nodejs22",
+    "ignore": [
+      "node_modules",
+      ".git",
+      ".firebase",
+      ".claude",
+      "firebase-debug.log",
+      "*.local",
+      "README.md",
+      "map-style.json",
+      ".env.example"
+    ]
+  }
+}

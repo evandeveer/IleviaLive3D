@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#f4f0e6" />
+  <title>Ilévia en direct</title>
+  <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css" />
+  <link rel="stylesheet" href="/style.css" />
+  <!-- Application installable (iPhone : Partager → Sur l'écran d'accueil) -->
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/icons/icon-180.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Ilévia" />
+</head>
+<body>
+  <div id="map" aria-label="Carte du réseau"></div>
+
+  <div class="ui">
+    <form id="searchForm" class="searchbar" role="search">
+      <input id="search" type="search" placeholder="Rechercher un arrêt, une station…" autocomplete="off" enterkeyhint="search"
+             aria-label="Rechercher un arrêt" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list" />
+      <button type="submit" class="search-go" aria-label="Rechercher">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M20 20l-4.6-4.6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+      <ul id="results" class="results" role="listbox" hidden></ul>
+    </form>
+
+    <aside id="panel" class="sheet">
+      <button id="togglePanel" class="sheet-head" type="button" aria-expanded="true" aria-controls="panelBody">
+        <span class="handle" aria-hidden="true"></span>
+        <span class="sheet-title">Mes lignes <span id="visibleCount" class="title-note"></span></span>
+        <span id="updated" class="status">Chargement…</span>
+        <svg class="chevron" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+
+      <div id="panelBody" class="panel-body">
+        <div class="shortcuts">
+          <button id="favShortcut" class="shortcut" type="button">
+            <span class="sc-icon sc-yellow" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" fill="currentColor"/></svg>
+            </span>
+            <span class="sc-text"><b>Mes favoris</b><small id="favShortcutNote">N'afficher qu'eux</small></span>
+          </button>
+          <a id="open3d" class="shortcut" href="/3d.html">
+            <span class="sc-icon sc-red" aria-hidden="true">3D</span>
+            <span class="sc-text"><b>Vue 3D</b><small>Suivre un bus</small></span>
+          </a>
+        </div>
+
+        <section>
+          <div class="section-head">
+            <input id="lineFilter" class="line-filter" type="search" placeholder="Filtrer : L5, 18, Roubaix…" autocomplete="off" aria-label="Filtrer les lignes" />
+            <button type="button" id="showNone" class="text-btn" title="Masquer toutes les lignes">Tout masquer</button>          </div>
+          <div id="lines"></div>
+        </section>
+
+        <section class="options">
+          <label class="switch">
+            <input type="checkbox" id="showStations" checked />
+            <span>Arrêts et stations</span>
+            <span class="track" aria-hidden="true"></span>
+          </label>
+          <label class="switch">
+            <input type="checkbox" id="realtimeOnly" />
+            <span>Seulement les bus suivis en temps réel</span>
+            <span class="track" aria-hidden="true"></span>
+          </label>
+        </section>
+
+        <section class="legend">
+          <div class="legend-row"><span class="dep rt">4 min</span> horaire corrigé en temps réel</div>
+          <div class="legend-row"><span class="dep th">4 min</span> horaire théorique</div>
+        </section>
+      </div>
+    </aside>
+  </div>
+
+  <button id="locate" class="fab" type="button" title="Me localiser et voir l'arrêt le plus proche" aria-label="Me localiser">
+    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="currentColor"/><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </button>
+
+  <script type="module" src="/app.js"></script>
+  <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');</script>
+</body>
+</html>

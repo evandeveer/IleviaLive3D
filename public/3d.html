@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>Ilévia 3D · vue conducteur (prototype)</title>
+  <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css" />
+  <link rel="stylesheet" href="/3d.css" />
+  <!-- « three » pour l'exporteur glTF (même fichier que les imports directs : une seule instance) -->
+  <script type="importmap">{ "imports": { "three": "/vendor/three/three.module.js" } }</script>
+  <!-- Application installable (iPhone : Partager → Sur l'écran d'accueil) -->
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/icons/icon-180.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Ilévia" />
+</head>
+<body>
+  <div id="map" aria-label="Vue 3D du trajet"></div>
+  <div id="photo" aria-label="Vue 3D photoréaliste"></div>
+  <canvas id="tunnel" aria-label="Vue dans le tunnel du métro"></canvas>
+  <!-- Vue Derrière : glisser pour tourner autour du véhicule, molette pour s'approcher, double-clic pour revenir derrière -->
+  <div id="orbit" title="Glisser pour tourner la caméra · molette pour zoomer · double-clic pour recentrer"></div>
+  <button type="button" id="orbitReset" hidden>↺ Recentrer</button>
+
+  <!-- Tableau de bord : ligne, prochain arrêt, vitesse -->
+  <section id="hud" aria-live="polite">
+    <div class="hud-line"><span id="badge" class="badge">–</span><span id="direction">Chargement…</span><span id="delay" class="delay"></span></div>
+    <div class="hud-next">
+      <span class="label" id="nextLabel">Prochain arrêt</span>
+      <strong id="nextStop">–</strong>
+      <span id="nextDist" class="muted"></span>
+    </div>
+    <div class="hud-speed"><strong id="speed">0</strong><span>km/h</span></div>
+  </section>
+
+  <p id="message" hidden></p>
+
+  <!-- Annonce à l'approche d'un arrêt -->
+  <div id="announce" role="status" hidden></div>
+
+  <!-- Mini-carte -->
+  <div id="minimapBox">
+    <div id="minimap"></div>
+    <div id="minimapBus" aria-hidden="true"></div>
+    <button type="button" id="minimapToggle" title="Agrandir la mini-carte (cliquer un bus pour le suivre)">⤢</button>
+  </div>
+
+  <!-- Prochains arrêts et correspondances -->
+  <aside id="stopsPanel" aria-label="Prochains arrêts">
+    <div class="progress"><div id="progressFill"></div></div>
+    <div id="progressText" class="muted"></div>
+    <ol id="stopList"></ol>
+    <h3 id="connTitle">Correspondances</h3>
+    <ul id="connections"></ul>
+  </aside>
+
+  <!-- Commandes -->
+  <section id="controls">
+    <!-- Ligne principale (toujours visible) -->
+    <div class="bar">
+      <a id="backToMap" href="/" class="back" title="Retour à la carte">←<span class="wide"> Carte</span></a>
+      <div class="seg views" role="group" aria-label="Vue">
+        <button type="button" data-view="driver" aria-pressed="true"><span class="wide">Conducteur</span><span class="short">Avant</span></button>
+        <button type="button" data-view="chase" aria-pressed="false">Derrière</button>
+        <button type="button" data-view="drone" aria-pressed="false">Drone</button>
+      </div>
+      <button type="button" id="stopsToggle" class="narrow-only" title="Afficher les prochains arrêts">☰<span class="wide"> Arrêts</span></button>
+      <button type="button" id="settingsToggle" class="phone-only" aria-expanded="false" title="Réglages">⚙</button>
+    </div>
+    <!-- Réglages (repliés sur téléphone) -->
+    <div class="more">
+      <div class="seg" role="group" aria-label="Rendu">
+        <button type="button" data-render="simple" aria-pressed="true" title="Ville stylisée (gratuit)">Simplifié</button>
+        <button type="button" data-render="photo" aria-pressed="false" title="Vraie ville en 3D (Google, quota limité)">Photo</button>
+      </div>
+      <div class="seg" role="group" aria-label="Mode">
+        <button type="button" data-mode="live" aria-pressed="true">● En direct</button>
+        <button type="button" data-mode="sim" aria-pressed="false">Simulation</button>
+      </div>
+      <label class="field">Ligne <select id="lineSelect"></select></label>
+      <label class="field live-only">Bus <select id="busSelect"></select></label>
+      <button type="button" id="swapDir" class="sim-only" title="Changer de sens">⇄ Sens</button>
+      <div class="seg sim-only" role="group" aria-label="Vitesse de simulation">
+        <button type="button" data-speed="1" aria-pressed="true">×1</button>
+        <button type="button" data-speed="3" aria-pressed="false">×3</button>
+        <button type="button" data-speed="10" aria-pressed="false">×10</button>
+      </div>
+      <button type="button" id="light" title="Lumière : heure réelle, jour, crépuscule ou nuit">☀ Heure réelle</button>
+      <button type="button" id="playPause" class="sim-only">⏸ Pause</button>
+      <button type="button" id="skipStop" class="sim-only" title="Aller à l'arrêt suivant">⏭ Arrêt</button>
+      <input id="progress" class="sim-only" type="range" min="0" max="1000" value="0" aria-label="Position sur le trajet" />
+    </div>
+  </section>
+
+  <script>window.GOOGLE_TILES_KEY = '%GOOGLE_TILES_KEY%';</script>
+  <script type="module" src="/3d.js"></script>
+  <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');</script>
+</body>
+</html>

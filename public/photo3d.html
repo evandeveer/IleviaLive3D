@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Ilévia 3D photoréaliste (prototype)</title>
+  <link rel="stylesheet" href="/3d.css" />
+  <style>
+    #map3d { position: absolute; inset: 0; width: 100%; height: 100vh; height: 100dvh; }
+    #map3d gmp-map-3d { width: 100%; height: 100%; display: block; }
+  </style>
+</head>
+<body data-mode="live">
+  <div id="map3d" aria-label="Vue 3D photoréaliste"></div>
+
+  <section id="hud" aria-live="polite">
+    <div class="hud-line"><span id="badge" class="badge">–</span><span id="direction">Chargement…</span><span id="delay" class="delay"></span></div>
+    <div class="hud-next">
+      <span class="label" id="nextLabel">Prochain arrêt</span>
+      <strong id="nextStop">–</strong>
+      <span id="nextDist" class="muted"></span>
+    </div>
+    <div class="hud-speed"><strong id="speed">0</strong><span>km/h</span></div>
+  </section>
+
+  <p id="message" hidden></p>
+
+  <section id="controls">
+    <label>Ligne <select id="lineSelect"></select></label>
+    <label>Bus <select id="busSelect"></select></label>
+    <div class="seg" role="group" aria-label="Vue">
+      <button type="button" data-view="driver" aria-pressed="true">Conducteur</button>
+      <button type="button" data-view="chase" aria-pressed="false">Derrière</button>
+      <button type="button" data-view="drone" aria-pressed="false">Drone</button>
+    </div>
+    <a href="/3d.html" style="color:var(--muted);font-size:13px">Vue simplifiée</a>
+  </section>
+
+  <!-- 3D Maps de Google (Maps JavaScript API), avec la clé dédiée à la 3D -->
+  <script>
+    window.gm_authFailure = () => window.dispatchEvent(new Event('gmaps-auth-failure'));
+  </script>
+  <script async src="https://maps.googleapis.com/maps/api/js?key=%GOOGLE_TILES_KEY%&v=beta&libraries=maps3d&loading=async&callback=Function.prototype"></script>
+  <script type="module" src="/photo3d.js"></script>
+</body>
+</html>
