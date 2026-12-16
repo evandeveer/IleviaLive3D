@@ -1,9 +1,9 @@
 # Ilévia en direct
 
-**👉 [ilevia-live-map.web.app](https://ilevia-live-map.web.app)**
-
 Une carte pour voir où sont, en ce moment, les métros et les bus Ilévia de la métropole lilloise, connaître les
 prochains passages à son arrêt, et suivre un bus en 3D comme si on était à bord.
+
+![La carte du réseau en direct](docs/screenshots/carte.jpg)
 
 ## Voir le réseau en direct
 
@@ -19,12 +19,20 @@ prochains passages à son arrêt, et suivre un bus en 3D comme si on était à b
 - Pour chaque ligne, le nombre de véhicules en circulation.
 - Tes choix sont gardés d'une visite à l'autre.
 
+<p align="center">
+  <img src="docs/screenshots/mobile-carte.jpg" alt="La carte sur téléphone" width="270">
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/mobile-lignes.jpg" alt="Le choix des lignes sur téléphone" width="270">
+</p>
+
 ## Les prochains passages
 
 - Touche un arrêt pour voir les prochains passages, ligne par ligne et direction par direction.
 - Chaque arrêt de bus a son côté de la rue : tu ne vois que les bus qui partent dans ta direction.
 - En vert, l'horaire tient compte du trafic en temps réel ; en gris, c'est l'horaire prévu.
 - Le bouton **Suivre** t'emmène directement dans le bus qui arrive.
+
+![Les prochains passages à une station](docs/screenshots/horaires.jpg)
 
 ## Trouver son arrêt
 
@@ -38,8 +46,13 @@ prochains passages à son arrêt, et suivre un bus en 3D comme si on était à b
 - Les prochains arrêts avec leur heure de passage, les correspondances, et l'annonce « Prochain arrêt » à voix haute.
 - Une mini-carte pour voir les bus autour et passer de l'un à l'autre.
 - Le décor suit l'heure réelle : jour, coucher de soleil ou nuit.
-- Dans le métro, on roule dans le tunnel, on passe les stations souterraines et on sort sur les viaducs.
 - La nuit, quand plus rien ne roule, une simulation parcourt la ligne à la place.
+
+![Un bus de la Liane 5 suivi en 3D](docs/screenshots/3d-bus.jpg)
+
+Dans le métro, on roule dans le tunnel, on entre dans les stations souterraines et on sort sur les viaducs.
+
+![Une rame de la ligne 1 entre en station Rihour](docs/screenshots/3d-metro.jpg)
 
 ## Sur ton téléphone
 
