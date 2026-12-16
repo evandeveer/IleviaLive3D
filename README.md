@@ -52,7 +52,7 @@ prochains passages à son arrêt, et suivre un bus en 3D comme si on était à b
 
 En rendu **Photo**, le bus roule dans la vraie ville en 3D, avec les bâtiments, les arbres et les routes tels qu'ils sont.
 
-![Un bus de la Liane 5 en rendu Photo](docs/screenshots/3d-photo.jpg)
+![Un bus de la ligne 14 dans le centre de Lille, en rendu Photo](docs/screenshots/3d-photo.jpg)
 
 Dans le métro, on roule dans le tunnel, on entre dans les stations souterraines et on sort sur les viaducs.
 
