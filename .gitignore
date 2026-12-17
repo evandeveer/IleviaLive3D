@@ -5,3 +5,4 @@ cache/
 .claude/
 firebase-debug.log
 *.log
+*.apk

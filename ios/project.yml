@@ -1,0 +1,40 @@
+name: IleviaLive
+options:
+  bundleIdPrefix: fr.ilevia
+  deploymentTarget:
+    iOS: "15.0"
+targets:
+  IleviaLive:
+    type: application
+    platform: iOS
+    sources:
+      - IleviaLive
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: fr.ilevia.live
+        PRODUCT_NAME: IleviaLive
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: 1
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_VERSION: "5.0"
+    info:
+      path: IleviaLive/Info.plist
+      properties:
+        CFBundleDisplayName: Ilévia
+        CFBundleDevelopmentRegion: fr
+        LSRequiresIPhoneOS: true
+        UILaunchScreen:
+          UIColorName: LaunchBg
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UIViewControllerBasedStatusBarAppearance: true
+        NSLocationWhenInUseUsageDescription: "Votre position sert à afficher les arrêts et véhicules autour de vous."
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight

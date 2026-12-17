@@ -1,0 +1,54 @@
+name: iOS (IPA non signée)
+
+on:
+  push:
+    paths:
+      - "ios/**"
+      - "public/icons/**"
+      - ".github/workflows/ios.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer XcodeGen
+        run: brew install xcodegen
+
+      - name: Générer l'icône 1024 px
+        run: |
+          sips -z 1024 1024 public/icons/icon-512.png \
+            --out ios/IleviaLive/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+
+      - name: Générer le projet Xcode
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Compiler (sans signature)
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project IleviaLive.xcodeproj \
+            -scheme IleviaLive \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Empaqueter l'IPA
+        working-directory: ios
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/IleviaLive.app Payload/
+          zip -qry IleviaLive.ipa Payload
+          ls -la IleviaLive.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IleviaLive-ipa
+          path: ios/IleviaLive.ipa
+          if-no-files-found: error

@@ -1,0 +1,6 @@
+*.xcodeproj/
+IleviaLive/Info.plist
+IleviaLive/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+build/
+Payload/
+*.ipa
