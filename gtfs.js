@@ -635,10 +635,14 @@ export function tripDetail(data, realtime, tripId, date = new Date()) {
         ...(lt.times[k].skip && { skip: true }),
       };
     });
+    // Feux et bouchons de chaque tronçon « arrêtA|arrêtB », pour faire avancer le bus suivi comme sur la carte
+    const keys = kept.slice(1).map((s, j) => `${kept[j].stopId}|${s.stopId}`);
+    const signals = Object.fromEntries(keys.filter((k) => data.segmentSignals?.[k]).map((k) => [k, data.segmentSignals[k]]));
     return {
       id: trip.id, routeId: trip.routeId, line: r.name, color: r.color, textColor: r.textColor,
       headsign: trip.headsign, realtime: lt.realtime, now: date.getTime(),
       stops, ...roadPath(data, kept.map((s) => s.stopId)),
+      signals, traffic: trafficFor(data, keys), trafficAt: trafficVersion() || null,
     };
   }
   return null;

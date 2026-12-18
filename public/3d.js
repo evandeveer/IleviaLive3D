@@ -9,6 +9,7 @@ import { createTunnel } from '/tunnel3d.js';
 import { createPhotoView } from '/photo.js';
 import { createVehicleLayer } from '/vehicles3d.js';
 import { createDashboard } from '/dashboard.js';
+import { roadFraction } from '/motion.js';
 
 const STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const CRUISE = 40 / 3.6;     // vitesse de croisière en ville (m/s)
@@ -473,9 +474,37 @@ async function refreshLive() {
   await loadVehicles(false);
 }
 
+// Tronçon de la course entre les arrêts k et next (plusieurs tronçons si des arrêts supprimés sont traversés) :
+// tracé, feux et bouchons, au format de motion.js. Recalculé à chaque nouvelle lecture de la course.
+const meters = (a, b) => Math.hypot((b[0] - a[0]) * 70_800, (b[1] - a[1]) * 111_320); // [lng, lat]
+function spanOf(k, next) {
+  const trip = sim.trip;
+  trip.spans ??= new Map();
+  const id = `${k}|${next}`;
+  if (trip.spans.has(id)) return trip.spans.get(id);
+  const { coords, stopAt, stops } = trip;
+  const signals = [];
+  const traffic = [];
+  let off = 0;
+  for (let j = k; j < next; j++) {
+    const key = `${stops[j].stopId}|${stops[j + 1].stopId}`;
+    for (const [m, kind] of trip.signals?.[key] ?? []) signals.push([off + m, kind]);
+    for (const [a, b, perM] of trip.traffic?.[key] ?? []) traffic.push([off + a, off + b, perM]);
+    for (let i = stopAt[j] + 1; i <= stopAt[j + 1]; i++) off += meters(coords[i - 1], coords[i]);
+  }
+  const span = {
+    key: `${trip.id}|${id}`,
+    pts: coords.slice(stopAt[k], stopAt[next] + 1).map(([lng, lat]) => [lat, lng]),
+    signals, traffic, version: trip.trafficAt,
+  };
+  trip.spans.set(id, span);
+  return span;
+}
+
 // Où le bus doit être à l'instant t, d'après les horaires de la course.
 // Ilévia donne une seule heure par arrêt : on réserve un court arrêt en station au début de chaque inter-arrêt,
-// puis le bus accélère, roule et freine (profil trapézoïdal) pour arriver pile à l'heure à l'arrêt suivant.
+// puis le bus démarre, roule et freine pour arriver pile à l'heure à l'arrêt suivant. Comme sur la carte
+// (motion.js), il ralentit aux feux, aux stops, dans les virages et les bouchons. Le métro garde un profil simple.
 function liveTarget(t) {
   const { stops } = sim.trip;
   const sd = sim.path.stopDist;
@@ -496,9 +525,15 @@ function liveTarget(t) {
   const w = stops[k].arr < stops[k].dep ? 0 : Math.min(10, 0.15 * T); // arrêt en station, sauf si les horaires en prévoient déjà un
   if (tau < w) return { s: sd[k], v: 0, k, next, wait: w - tau };
   const M = T - w;                             // temps de roulage
+  const u = tau - w;
+  if (!sim.path.metro) {
+    const span = spanOf(k, next);
+    const at = (x) => roadFraction(span, Math.min(1, Math.max(0, x / M)), M) * D;
+    const a = Math.max(0, u - 0.5), b = Math.min(M, u + 0.5);
+    return { s: sd[k] + at(u), v: b > a ? (at(b) - at(a)) / (b - a) : 0, k, next, wait: 0 };
+  }
   const ta = Math.min(8, M / 3);               // durée d'accélération (et de freinage)
   const vmax = D / (M - ta);
-  const u = tau - w;
   let s, v;
   if (u < ta) { s = 0.5 * (vmax / ta) * u * u; v = (vmax / ta) * u; }
   else if (u < M - ta) { s = 0.5 * vmax * ta + vmax * (u - ta); v = vmax; }
