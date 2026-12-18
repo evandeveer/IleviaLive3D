@@ -8,6 +8,8 @@ prochains passages à son arrêt, et suivre un bus en 3D comme si on était à b
 ## Voir le réseau en direct
 
 - Les métros et les bus avancent sur la carte en temps réel, le long de leur vrai parcours.
+- Les bus démarrent et freinent aux arrêts, ralentissent dans les virages et marquent l'arrêt aux feux rouges
+  quand leur horaire montre qu'ils ont dû attendre.
 - Une carte claire et épurée, sans publicités ni commerces, pour ne voir que les lignes.
 - Chaque arrêt est indiqué par son pictogramme : **M** pour le métro, **B** pour le bus.
 - Les bus en retard ou en avance sont pris en compte grâce aux informations publiées par Ilévia.

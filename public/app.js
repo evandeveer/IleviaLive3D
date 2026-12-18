@@ -1,6 +1,7 @@
 // Carte des métros et bus Ilévia (MapLibre + tuiles OpenFreeMap).
 import * as maplibregl from '/vendor/maplibre/maplibre-gl.mjs';
 import { mapStyle, addShieldImages, addStopIcons } from '/mapStyle.js';
+import { roadFraction } from '/motion.js';
 
 const REFRESH_MS = 10000;  // le serveur est réinterrogé pour les nouvelles courses et les heures prévues mises à jour (Ilévia : toutes les 10 s)
 const PREFS_KEY = 'ilevia-carte-prefs-v2';
@@ -15,7 +16,7 @@ const state = {
   categories: [],
   layers: new Map(),         // routeId -> { lines: [features GeoJSON], stations: [features GeoJSON] } (chargés au premier affichage)
   markers: new Map(),        // tripId -> { marker, el, arrow, data, pos }
-  segments: new Map(),       // "arrêtA|arrêtB" -> { pts: [[lat, lng]...], cum: distances cumulées } (tracé routier des bus)
+  segments: new Map(),       // "arrêtA|arrêtB" -> { pts: [[lat, lng]...], cum: distances cumulées, signals: [[m, type]] } (tracé routier des bus et ses feux)
   stops: new Map(),          // arrêt parent -> { place, name, city, lat, lng, routes } (recherche et localisation)
   homonyms: new Set(),       // noms portés par plusieurs arrêts
   metroHubs: null,           // stations de métro où l'arrêt est plus long (calculé au premier besoin)
@@ -324,13 +325,13 @@ async function loadLayers(ids) {
   const todo = ids.filter((id) => !state.layers.has(id));
   if (!todo.length) return;
   todo.forEach((id) => state.layers.set(id, { lines: [], stations: [], loading: true }));
-  const { paths, segments, stations } = await fetch(`/api/shapes?routes=${todo.map(encodeURIComponent).join(',')}`).then((r) => r.json());
+  const { paths, segments, signals, stations } = await fetch(`/api/shapes?routes=${todo.map(encodeURIComponent).join(',')}`).then((r) => r.json());
 
   for (const [key, pts] of Object.entries(segments)) {
     if (state.segments.has(key)) continue;
     const cum = [0];
     for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot((pts[i][0] - pts[i - 1][0]) * 111.2, (pts[i][1] - pts[i - 1][1]) * 70.8));
-    state.segments.set(key, { pts, cum });
+    state.segments.set(key, { pts, cum, signals: signals?.[key] ?? [] });
   }
 
   for (const id of todo) {
@@ -626,9 +627,14 @@ function positionAt(v, now) {
     }
     if (now < arrOf(b)) {
       const T = Math.max(1, arrOf(b) - depOf(a));
-      const k = travelFraction((now - depOf(a)) / T, T / 1000, !a.skip, !b.skip, ramp);
+      const x = (now - depOf(a)) / T;
+      const key = `${a.stopId}|${b.stopId}`;
+      const seg = state.segments.get(key);
+      // Bus : ralentit aux feux, aux stops et dans les virages (motion.js). Métro : site propre, profil simple.
+      const k = v.mode === 'metro'
+        ? travelFraction(x, T / 1000, !a.skip, !b.skip, ramp)
+        : roadFraction(key, seg?.pts ?? [[a.lat, a.lng], [b.lat, b.lng]], seg?.signals, x, T / 1000, !a.skip, !b.skip);
       const next = servedAfter(i);
-      const seg = state.segments.get(`${a.stopId}|${b.stopId}`);
       const at = seg ? alongRoad(seg, k) : { lat: a.lat + (b.lat - a.lat) * k, lng: a.lng + (b.lng - a.lng) * k, heading: bearing(a, b) };
       return { ...at, stopped: false, from: a, to: next, eta: arrOf(next) - now };
     }

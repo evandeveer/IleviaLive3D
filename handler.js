@@ -9,6 +9,7 @@ import { treesFor } from './trees.js';
 import { buildMetroSegments } from './metro.js';
 import { elevationsFor } from './elevation.js';
 import { buildSegments } from './shapes.js';
+import { loadSignals, signalsOnSegments } from './signals.js';
 import { refreshRealtime, getRealtime } from './realtime.js';
 
 const API_KEY = process.env.GOOGLE_MAPS_API_KEY || '';
@@ -38,13 +39,23 @@ if (!API_KEY) console.warn('⚠ GOOGLE_MAPS_API_KEY manquante : crée un fichier
 
 async function load() {
   const d = await loadGtfs(LINES);
+  const signals = loadSignals(d); // en parallèle des tracés
   // Voies du métro (avec tunnels et viaducs) ajoutées aux tracés routiers des bus
   const metro = await buildMetroSegments(d);
   d.segmentKinds = metro.kinds;
+  const metroKeys = new Set(Object.keys(metro.segments));
+  // Feux et stops sur chaque tronçon : les bus y perdent du temps (voir public/motion.js)
+  const placeSignals = (list) => {
+    const { bySegment, count } = signalsOnSegments(d.segments, list, metroKeys);
+    d.segmentSignals = bySegment;
+    console.log(`Feux et stops sur le parcours des bus : ${count} (sur ${list.length} dans OpenStreetMap).`);
+  };
   applySegments(d, { ...await buildSegments(d, (segments) => {
     applySegments(d, { ...segments, ...metro.segments });
+    signals.then(placeSignals);
     console.log('Tracés complétés : recharge la page pour les voir.');
   }), ...metro.segments });
+  placeSignals(await signals);
   return d;
 }
 
@@ -137,14 +148,21 @@ async function api(req, res, url) {
     return sendJson(req, res, { lines: data.lines.map(lineInfo), categories: CATEGORIES, places: placesOf(data) });
   }
   if (url.pathname === '/api/shapes') {
-    // Lignes demandées : polylignes à dessiner, tronçons routiers que suivent les bus, et quais de chaque ligne
+    // Lignes demandées : polylignes à dessiner, tronçons routiers que suivent les bus (avec leurs feux),
+    // et quais de chaque ligne
     const wanted = routesParam(url) ?? new Set();
     const lines = data.lines.filter((l) => wanted.has(l.id));
     const segments = {};
-    for (const l of lines) for (const k of l.segmentKeys ?? []) segments[k] = data.segments[k];
+    const signals = {};
+    for (const l of lines) {
+      for (const k of l.segmentKeys ?? []) {
+        segments[k] = data.segments[k];
+        if (data.segmentSignals?.[k]) signals[k] = data.segmentSignals[k];
+      }
+    }
     const stations = Object.fromEntries(lines.map((l) => [l.id, []]));
     for (const s of data.stations) stations[s.routeId]?.push([s.stopId, s.place, round5(s.lat), round5(s.lng)]);
-    return sendJson(req, res, { paths: Object.fromEntries(lines.map((l) => [l.id, l.paths])), segments, stations });
+    return sendJson(req, res, { paths: Object.fromEntries(lines.map((l) => [l.id, l.paths])), segments, signals, stations });
   }
   if (url.pathname === '/api/trees') {
     const trees = await treesFor(data, url.searchParams.get('route') ?? '');
