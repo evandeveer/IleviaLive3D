@@ -1,0 +1,5 @@
+.gradle/
+build/
+local.properties
+# Icône copiée depuis public/icons par le workflow
+app/src/main/res/mipmap-*/
