@@ -687,8 +687,8 @@ function placeCamera() {
   const deck = Math.max(0, track);
   const baseAlt = path.metro && sim.view === 'driver' ? 2.3 : path.metro && chase ? 13 : view.alt;
   const eyeAlt = (driver ? baseAlt : Math.max(1.8, baseAlt * o.zoom * (1 + o.lift))) + deck;
-  // Conducteur : regard ~1,5° sous l'horizon, plus bas si on glisse vers le haut (jusqu'à ~45°)
-  const lookDown = Math.min(45, Math.max(0.8, 1.5 + o.lift * 20)) * DEG_RAD;
+  // Conducteur : regard ~1,5° sous l'horizon (plus sur un écran en hauteur), plus bas si on glisse vers le haut (jusqu'à ~45°)
+  const lookDown = Math.min(45, Math.max(0.8, 1.5 + portraitPitch() + o.lift * 20)) * DEG_RAD;
   const ahead = driver ? eyeAlt / Math.tan(lookDown) : chase ? 8 : view.ahead;
   const target = offset(bus.p, Math.sin(dir) * ahead, Math.cos(dir) * ahead);
   const cam = map.calculateCameraOptionsFromTo(
@@ -738,18 +738,40 @@ function placePhotoCamera(track) {
   const o = sim.orbit;
   const heading = sim.smoothBearing + o.yaw;
   const r = heading * DEG_RAD;
-  const aim = offset(bus.p, Math.sin(r) * view.aim, Math.cos(r) * view.aim);
   const driverView = sim.view === 'driver';
-  const range = (path.metro && chase ? 50 : view.range) * (driverView ? 1 : o.zoom);
-  const tilt = driverView ? Math.min(90, Math.max(40, view.tilt - o.lift * 30)) : Math.min(85, Math.max(25, view.tilt - o.lift * 25));
+  const tilt = driverView
+    ? Math.min(90, Math.max(40, view.tilt - portraitPitch() - o.lift * 30))
+    : Math.min(85, Math.max(25, view.tilt - o.lift * 25));
+  // Conducteur : l'œil reste au siège quand le regard s'incline (écran en hauteur, glisser vers le haut) ;
+  // les autres vues tournent autour du point visé
+  const cam = driverView ? driverCamera(view, tilt) : { aim: view.aim, aimAlt: view.aimAlt, range: (path.metro && chase ? 50 : view.range) * o.zoom };
+  const aim = offset(bus.p, Math.sin(r) * cam.aim, Math.cos(r) * cam.aim);
   if (window.__freezePhotoCam) return; // débogage en local : caméra pilotée à la main depuis la console
-  photo.setCamera(aim, sim.smoothGround + deck + view.aimAlt, range, tilt, heading);
+  photo.setCamera(aim, sim.smoothGround + deck + cam.aimAlt, cam.range, tilt, heading);
   photo.setOwn(sim.view === 'driver' ? null : {
     p: bus.p, bearing: bus.bearing, color: sim.color, kind: path.metro ? 'metro' : 'bus',
     length: path.metro ? 26 : 12, width: path.metro ? 2.1 : 2.55, base: deck + (path.metro ? 0.4 : 0),
   });
 }
 const DEG_RAD = Math.PI / 180;
+
+// La 3D Google place la caméra autour d'un point visé (distance, inclinaison). Vue conducteur : on garde l'œil
+// là où le prévoit la vue (au siège, ~4 m) et on recalcule point visé et distance pour l'inclinaison voulue.
+function driverCamera(view, tilt) {
+  const t0 = view.tilt * DEG_RAD;
+  const eyeAhead = view.aim - view.range * Math.sin(t0); // position de l'œil, devant le bus (m)
+  const eyeUp = view.aimAlt + view.range * Math.cos(t0); // hauteur de l'œil au-dessus du sol (m)
+  const t = tilt * DEG_RAD;
+  const range = Math.min(view.range, (eyeUp - 0.5) / Math.max(1e-3, Math.cos(t))); // point visé à 0,5 m du sol au plus bas
+  return { aim: eyeAhead + range * Math.sin(t), aimAlt: eyeUp - range * Math.cos(t), range };
+}
+
+// Écran en hauteur (téléphone en portrait) : en regardant droit devant, l'horizon tombe au milieu de l'image
+// et toute la moitié haute n'est que du ciel. La vue conducteur regarde un peu plus la route (jusqu'à 10°).
+function portraitPitch() {
+  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  return Math.min(10, Math.max(0, (1 - aspect) * 18));
+}
 
 // Autres véhicules dans la 3D Google (les rames en tunnel ne sont pas visibles en surface)
 function photoOthers() {
@@ -882,19 +904,38 @@ function setupOrbit() {
   const o = sim.orbit;
   const changed = () => { reset.hidden = !(Math.abs(o.yaw % 360) > 1 || Math.abs(o.lift) > 0.05 || Math.abs(o.zoom - 1) > 0.05); };
   let drag = null;
+  // Doigts posés sur l'écran : à deux, on pince pour s'approcher ou s'éloigner (comme la molette)
+  const touches = new Map();
+  let pinch = null;
+  const spread = () => { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
   layer.addEventListener('pointerdown', (e) => {
-    drag = { x: e.clientX, y: e.clientY };
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     layer.setPointerCapture(e.pointerId);
+    if (touches.size === 2) { pinch = { d: spread(), zoom: o.zoom }; drag = null; return; }
+    drag = { x: e.clientX, y: e.clientY };
     layer.classList.add('dragging');
   });
   layer.addEventListener('pointermove', (e) => {
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && touches.size === 2) {
+      o.zoom = Math.min(3, Math.max(0.4, pinch.zoom * pinch.d / Math.max(1, spread()))); // écarter : s'approcher
+      changed();
+      return;
+    }
     if (!drag) return;
     o.yaw = (o.yaw + (e.clientX - drag.x) * 0.4) % 360;            // glisser à gauche/droite : tourner
     o.lift = Math.min(1.5, Math.max(-0.6, o.lift - (e.clientY - drag.y) * 0.005)); // haut/bas : monter/descendre
     drag = { x: e.clientX, y: e.clientY };
     changed();
   });
-  const end = () => { drag = null; layer.classList.remove('dragging'); };
+  const end = (e) => {
+    touches.delete(e.pointerId);
+    pinch = null;
+    // Un doigt reste après un pincement : il reprend la rotation depuis sa position (pas de saut)
+    const [left] = touches.values();
+    drag = left ? { x: left.x, y: left.y } : null;
+    if (!drag) layer.classList.remove('dragging');
+  };
   layer.addEventListener('pointerup', end);
   layer.addEventListener('pointercancel', end);
   layer.addEventListener('wheel', (e) => {                            // molette : s'approcher / s'éloigner
@@ -936,11 +977,17 @@ function setupControls() {
   document.body.dataset.mode = sim.mode;
   document.querySelectorAll('[data-render]').forEach((b) => b.addEventListener('click', () => setRender(b.dataset.render)));
   if (localStorage.getItem(RENDER_KEY) === 'photo') setRender('photo');
-  // Hauteur réelle du bandeau de commandes : les panneaux se placent juste au-dessus (elle varie selon l'écran et le mode)
+  // Place occupée en bas par le bandeau de commandes : les panneaux se placent juste au-dessus (elle varie selon
+  // l'écran et le mode). On mesure depuis le bas de l'écran, marge comprise : sur iPhone, le bandeau est remonté
+  // au-dessus de la barre d'accueil, et sa seule hauteur laissait « Recentrer » et les arrêts passer dessous.
+  // Les 12 px retirés sont la marge du bandeau sur ordinateur, déjà comptée dans les positions des panneaux.
   const controls = document.getElementById('controls');
-  new ResizeObserver(() => {
-    document.documentElement.style.setProperty('--controls-h', `${controls.offsetHeight}px`);
-  }).observe(controls);
+  const measureControls = () => {
+    const h = Math.round(window.innerHeight - controls.getBoundingClientRect().top - 12);
+    document.documentElement.style.setProperty('--controls-h', `${Math.max(controls.offsetHeight, h)}px`);
+  };
+  new ResizeObserver(measureControls).observe(controls);
+  window.addEventListener('resize', measureControls);
   const light = document.getElementById('light');
   light.onclick = () => {
     lightMode = (lightMode + 1) % LIGHT_MODES.length;
