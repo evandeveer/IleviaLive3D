@@ -1,4 +1,4 @@
-// Chargement du GTFS statique Ilévia et calcul des positions estimées des métros.
+// Chargement du GTFS statique Ilévia et calcul des positions estimées des métros, bus et trams.
 import fs from 'node:fs';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
@@ -249,73 +249,214 @@ function previousYmd(ymd) {
   return d.toISOString().slice(0, 10).replaceAll('-', '');
 }
 
-// `realtime` : Map tripId -> Map stop_sequence -> heure prévue réelle (secondes epoch), voir realtime.js
-// `onlyRoutes` : Set des lignes dont on veut les véhicules (null = toutes). Les compteurs couvrent toujours toutes les lignes.
-export function computePositions(data, realtime = new Map(), date = new Date(), onlyRoutes = null) {
+// ---------- Heures de passage les plus probables d'une course ----------
+// Un bus s'arrête un moment avant l'heure de départ annoncée (le flux temps réel ne donne que des départs).
+// Le métro garde ses horaires : la page lui donne un arrêt en station centré sur l'heure prévue.
+const DWELL_S = { bus: 15, tram: 15 };
+const FEED_FRESH_S = 180; // flux temps réel plus ancien : on ne s'y fie plus pour déclarer une course terminée
+
+// Longueur (m) du tronçon routier entre deux quais consécutifs (ligne droite si le tracé manque)
+function segLength(data, a, b) {
+  const key = `${a}|${b}`;
+  const cache = (data.segLen ??= new Map());
+  let len = cache.get(key);
+  if (len != null) return len;
+  const seg = data.segments?.[key];
+  const pts = seg?.length > 1 ? seg : [[data.stops[a].lat, data.stops[a].lon], [data.stops[b].lat, data.stops[b].lon]];
+  len = 0;
+  for (let i = 1; i < pts.length; i++) len += Math.hypot((pts[i][1] - pts[i - 1][1]) * 70_800, (pts[i][0] - pts[i - 1][0]) * 111_320);
+  cache.set(key, len);
+  return len;
+}
+
+// Distance parcourue (m) depuis le début de la course à chaque arrêt
+function tripDist(data, trip) {
+  if (trip.distFor !== data.segments) {
+    const d = [0];
+    for (let k = 1; k < trip.stops.length; k++) d.push(d[k - 1] + segLength(data, trip.stops[k - 1].stopId, trip.stops[k].stopId));
+    trip.dist = d;
+    trip.distFor = data.segments;
+  }
+  return trip.dist;
+}
+
+// Horaires théoriques (secondes depuis minuit du jour de service), à la seconde.
+// Ceux des bus Ilévia sont arrondis à la minute : plusieurs arrêts proches partagent la même minute puis le bus
+// « saute » d'une minute à l'arrêt suivant, et sur la carte il resterait figé puis se téléporterait.
+// Chaque minute est donc placée au milieu des arrêts qui la partagent, et l'heure de chaque arrêt est interpolée
+// selon la distance entre ces repères (à une minute près de l'horaire officiel). Départ et terminus restent exacts.
+function smoothTimes(data, trip) {
+  if (trip.smoothFor === data.segments) return trip.smooth;
+  const st = trip.stops;
+  const n = st.length;
+  let arr = st.map((s) => s.arr);
+  let dep = st.map((s) => s.dep);
+  if (n > 2 && st.every((s) => s.dep % 60 === 0 && s.arr === s.dep)) {
+    const d = tripDist(data, trip);
+    const anchors = [[d[0], st[0].dep]];
+    for (let i = 0; i < n;) {
+      let j = i;
+      while (j + 1 < n && st[j + 1].dep === st[i].dep) j++;
+      if (i > 0 && j < n - 1) anchors.push([(d[i] + d[j]) / 2, st[i].dep]);
+      i = j + 1;
+    }
+    anchors.push([d[n - 1], st[n - 1].dep]);
+    let a = 0;
+    dep = d.map((x, k) => {
+      while (a + 2 < anchors.length && anchors[a + 1][0] <= x) a++;
+      const [d0, t0] = anchors[a];
+      const [d1, t1] = anchors[a + 1];
+      const v = d1 > d0 ? t0 + ((t1 - t0) * (x - d0)) / (d1 - d0) : x >= d1 ? t1 : t0;
+      return Math.min(st[k].dep + 60, Math.max(st[k].dep - 60, v));
+    });
+    for (let k = 1; k < n; k++) dep[k] = Math.max(dep[k], dep[k - 1]);
+    arr = dep;
+  }
+  trip.smooth = { arr, dep };
+  trip.smoothFor = data.segments;
+  return trip.smooth;
+}
+
+// Heures (secondes epoch) d'arrivée et de départ à chaque arrêt d'une course qui roule aujourd'hui,
+// au mieux de ce qu'on sait. `t` : heure actuelle en secondes depuis minuit du jour de service de la course.
+// - Sans temps réel : horaires théoriques lissés.
+// - Avec temps réel (voir realtime.js) : heures du flux pour les arrêts à venir, rendues croissantes ; arrêts
+//   supprimés traversés sans s'arrêter ; course raccourcie si ses premiers ou derniers arrêts sont supprimés.
+//   Le flux ne liste plus les arrêts déjà quittés : on prend l'heure de départ observée d'une lecture à l'autre,
+//   sinon on la déduit du temps de parcours théorique jusqu'au prochain arrêt.
+// Renvoie null si la course ne roule plus : supprimée, ou sortie du flux (arrivée en avance à son terminus).
+function liveTimes(data, trip, rt, nowSec, t) {
+  const st = trip.stops;
+  const n = st.length;
+  const mode = data.routes[trip.routeId].mode;
+  const base = smoothTimes(data, trip);
+  const sched = base.dep.map((x) => nowSec + (x - t));
+  const upd = rt?.trips?.get(trip.id);
+  const fresh = rt?.feedTime != null && nowSec - rt.feedTime < FEED_FRESH_S;
+  const dep = sched.slice();
+  const skip = new Array(n).fill(false);
+  let first = 0;
+  let next = -1; // premier arrêt desservi que le bus n'a pas encore quitté (temps réel)
+  let realtime = false;
+
+  if (!upd) {
+    if (fresh && rt.history?.get(trip.id)?.goneAt != null) return null;
+  } else {
+    if (upd.canceled) return null;
+    const listed = st.findIndex((s) => upd.stops.has(s.seq));
+    st.forEach((s, k) => { skip[k] = !!upd.stops.get(s.seq)?.skipped; });
+    next = st.findIndex((s) => { const u = upd.stops.get(s.seq); return u && !u.skipped && u.time; });
+    if (listed >= 0 && next < 0) return null; // tous les arrêts restants sont supprimés
+    if (next >= 0) {
+      realtime = true;
+      let delay = 0;
+      for (let k = next; k < n; k++) {
+        const u = upd.stops.get(st[k].seq);
+        if (u?.time && !u.skipped) delay = u.time - sched[k];
+        dep[k] = k > next ? Math.max(sched[k] + delay, dep[k - 1]) : sched[k] + delay;
+      }
+      if (listed > 0) {
+        // Arrêts déjà quittés
+        const departed = rt.history?.get(trip.id)?.departed;
+        const p = listed - 1;
+        // Départ observé, sinon déduit du temps de parcours théorique jusqu'au prochain arrêt. On ne le ramène pas
+        // à l'heure du flux : Ilévia retire parfois un instant le terminus d'une course pas encore partie, qui
+        // semblerait alors rouler au ralenti pendant toute son attente.
+        const estimated = dep[next] - (sched[next] - sched[p]);
+        dep[p] = Math.min(departed?.get(st[p].seq) ?? estimated, dep[next]);
+        for (let k = p - 1; k >= 0; k--) {
+          dep[k] = Math.min(departed?.get(st[k].seq) ?? dep[k + 1] - (sched[k + 1] - sched[k]), dep[k + 1]);
+        }
+      } else {
+        first = next; // la course commence plus loin que prévu
+      }
+    }
+  }
+  let last = n - 1;
+  while (last > first && skip[last]) last--; // la course s'arrête plus tôt que prévu
+
+  // Arrêts supprimés entre deux arrêts desservis : le bus y passe sans s'arrêter, à vitesse régulière
+  if (skip.some(Boolean)) {
+    const d = tripDist(data, trip);
+    for (let k = first + 1; k < last; k++) {
+      if (!skip[k]) continue;
+      let b = k + 1;
+      while (b < last && skip[b]) b++;
+      const a = k - 1;
+      for (let j = k; j < b; j++) {
+        const f = d[b] > d[a] ? (d[j] - d[a]) / (d[b] - d[a]) : (j - a) / (b - a);
+        dep[j] = dep[a] + (dep[b] - dep[a]) * f;
+      }
+      k = b;
+    }
+  }
+  for (let k = first + 1; k <= last; k++) dep[k] = Math.max(dep[k], dep[k - 1]);
+
+  const dwell = DWELL_S[mode] ?? 0;
+  const times = dep.map((x, k) => {
+    let stay = base.dep[k] - base.arr[k]; // arrêt prévu par les horaires (métro)
+    if (k === first || k === last || skip[k]) stay = 0;
+    else if (dwell) stay = Math.min(dwell, 0.3 * Math.max(0, x - dep[k - 1]));
+    return { arr: x - stay, dep: x, skip: skip[k] };
+  });
+  // Retard par rapport à l'horaire officiel (non lissé), pour l'affichage
+  const delays = realtime ? dep.map((x, k) => x - (nowSec + (st[k].dep - t))) : null;
+  return { times, first, last, next, realtime, delays };
+}
+
+// Service du jour + service de la veille (horaires après minuit, ex. 25:10:00)
+function serviceDays(data, date) {
   const { ymd, secs } = parisNow(date);
-  const nowSec = date.getTime() / 1000;
-  // Service du jour + service de la veille (horaires après minuit, ex. 25:10:00)
-  const candidates = [
+  return [
     { services: data.servicesByDate.get(ymd), t: secs },
     { services: data.servicesByDate.get(previousYmd(ymd)), t: secs + 86400 },
   ];
-  const MARGIN = 3600; // une course en retard peut encore rouler après son heure de fin théorique
+}
+const MARGIN = 3600; // une course en retard peut encore rouler après son heure de fin théorique
 
+// `realtime` : flux temps réel et mémoire des départs observés (getRealtime() de realtime.js)
+// `onlyRoutes` : Set des lignes dont on veut les véhicules (null = toutes). Les compteurs couvrent toujours toutes les lignes.
+export function computePositions(data, realtime = null, date = new Date(), onlyRoutes = null) {
+  const nowSec = date.getTime() / 1000;
   const vehicles = [];
   const counts = {}; // routeId -> { total, rt }
-  for (const { services, t } of candidates) {
+  for (const { services, t } of serviceDays(data, date)) {
     if (!services) continue;
     for (const trip of data.trips.values()) {
       if (!services.has(trip.serviceId) || t < trip.start - MARGIN || t > trip.end + MARGIN) continue;
-
-      // Horaires en secondes epoch, corrigés par le temps réel s'il existe
-      const updates = realtime.get(trip.id);
-      const delays = updates ? stopDelays(trip, updates, nowSec, t) : null;
-      const times = trip.stops.map((s, k) => ({
-        arr: nowSec + (s.arr - t) + (delays?.[k] ?? 0),
-        dep: nowSec + (s.dep - t) + (delays?.[k] ?? 0),
-      }));
-      if (nowSec < times[0].dep || nowSec > times.at(-1).arr) continue;
+      const lt = liveTimes(data, trip, realtime, nowSec, t);
+      if (!lt) continue;
+      const { times, first, last } = lt;
+      if (nowSec < times[first].dep || nowSec > times[last].arr) continue;
 
       const c = (counts[trip.routeId] ??= { total: 0, rt: 0 });
       c.total++;
-      if (delays) c.rt++;
+      if (lt.realtime) c.rt++;
       if (onlyRoutes && !onlyRoutes.has(trip.routeId)) continue;
 
       // Dernier arrêt atteint (à quai ou quitté)
-      let i = 0;
-      while (i + 1 < times.length && times[i + 1].arr <= nowSec) i++;
-      vehicles.push(vehicle(data, trip, i, times, delays ? delays[Math.min(i + 1, delays.length - 1)] : null));
+      let i = first;
+      while (i < last && times[i + 1].arr <= nowSec) i++;
+      vehicles.push(vehicle(data, trip, i, lt));
     }
   }
   const count = Object.values(counts).reduce((n, c) => n + c.total, 0);
   return { generatedAt: date.toISOString(), now: date.getTime(), count, counts, vehicles };
 }
 
-// Retard (en secondes) à chaque arrêt de la course.
-// Le flux temps réel ne donne que les arrêts à venir : on recopie le premier retard connu
-// sur les arrêts précédents et le dernier retard connu sur les arrêts suivants.
-function stopDelays(trip, updates, nowSec, t) {
-  const known = trip.stops.map((s) => {
-    const rt = updates.get(s.seq);
-    return rt == null ? null : rt - (nowSec + (s.dep - t));
-  });
-  const first = known.find((d) => d != null);
-  if (first == null) return null;
-  let last = first;
-  return known.map((d) => (d == null ? last : (last = d)));
-}
-
 // La page calcule elle-même la position à chaque image à partir de `timeline` :
-// l'arrêt courant puis les suivants, avec leurs heures d'arrivée et de départ en millisecondes.
+// l'arrêt courant puis les suivants, avec leurs heures d'arrivée et de départ en millisecondes
+// (`skip` : arrêt supprimé, le bus passe sans s'arrêter).
 const TIMELINE_STOPS = 8;
 
-function vehicle(data, trip, i, times, delay) {
+function vehicle(data, trip, i, { times, last, realtime, delays }) {
   const r = data.routes[trip.routeId];
-  const timeline = trip.stops.slice(i, i + TIMELINE_STOPS).map((s, k) => {
+  const delay = realtime ? delays[Math.min(i + 1, last)] : null;
+  const timeline = trip.stops.slice(i, Math.min(i + TIMELINE_STOPS, last + 1)).map((s, k) => {
     const p = data.stops[s.stopId];
     const [lat, lng] = data.snapped?.get(`${trip.routeId}|${s.stopId}`) ?? [p.lat, p.lon];
-    return { stopId: s.stopId, name: p.name, lat, lng, arr: Math.round(times[i + k].arr * 1000), dep: Math.round(times[i + k].dep * 1000) };
+    const tm = times[i + k];
+    return { stopId: s.stopId, name: p.name, lat, lng, arr: Math.round(tm.arr * 1000), dep: Math.round(tm.dep * 1000), ...(tm.skip && { skip: true }) };
   });
   return {
     id: trip.id,
@@ -340,40 +481,40 @@ export function departuresAt(data, realtime, name, { quai = null, place = null }
   if (!all) return null;
   const inPlace = place ? all.filter((id) => data.stops[id].place === place) : [];
   const ids = quai && all.includes(quai) ? [quai] : inPlace.length ? inPlace : all;
-  const { ymd, secs } = parisNow(date);
   const nowSec = date.getTime() / 1000;
   const horizon = horizonMin * 60;
-  const candidates = [
-    { services: data.servicesByDate.get(ymd), t: secs },
-    { services: data.servicesByDate.get(previousYmd(ymd)), t: secs + 86400 },
-  ];
 
   const found = [];
-  for (const { services, t } of candidates) {
+  for (const { services, t } of serviceDays(data, date)) {
     if (!services) continue;
     for (const id of ids) {
       for (const { trip, k } of data.tripsByStop.get(id) ?? []) {
         const s = trip.stops[k];
         if (!services.has(trip.serviceId) || s.arr < t - 3600 || s.arr > t + horizon + 3600) continue;
 
-        const updates = realtime.get(trip.id);
+        let when = nowSec + (s.arr - t); // horaire officiel
         let delay = null;
-        let startDelay = 0;
-        if (updates?.size) {
-          // Le flux ne liste que les arrêts à venir : un arrêt avant le premier listé est déjà passé
-          if (!updates.has(s.seq) && s.seq < Math.min(...updates.keys())) continue;
-          const delays = stopDelays(trip, updates, nowSec, t);
-          delay = delays?.[k] ?? null;
-          startDelay = delays?.[0] ?? delay ?? 0;
+        let running = trip.stops[0].dep <= t;
+        let terminus = k === trip.stops.length - 1;
+        if (realtime?.trips?.has(trip.id) || realtime?.history?.has(trip.id)) {
+          const lt = liveTimes(data, trip, realtime, nowSec, t);
+          if (!lt) continue; // course supprimée ou terminée
+          // Arrêt supprimé, hors du parcours raccourci, ou déjà quitté (le flux ne liste que les arrêts à venir)
+          if (lt.times[k].skip || k < lt.first || k > lt.last || (lt.realtime && k < lt.next)) continue;
+          if (lt.realtime) {
+            when = lt.times[k].dep;
+            delay = lt.delays[k];
+            running = lt.next > lt.first || lt.times[lt.first].dep <= nowSec;
+          }
+          terminus = k === lt.last;
         }
-        const when = nowSec + (s.arr - t) + (delay ?? 0);
         if (when < nowSec - 30 || when > nowSec + horizon) continue;
 
         const r = data.routes[trip.routeId];
         found.push({
           routeId: trip.routeId,
           tripId: trip.id,
-          running: trip.stops[0].dep + startDelay <= t, // a quitté son terminus de départ : on peut le suivre
+          running, // a quitté son terminus de départ : on peut le suivre
           line: r.name,
           mode: r.mode,
           color: r.color,
@@ -382,7 +523,7 @@ export function departuresAt(data, realtime, name, { quai = null, place = null }
           time: Math.round(when * 1000),
           realtime: delay != null,
           delay: delay == null ? null : Math.round(delay),
-          terminus: k === trip.stops.length - 1, // la course s'arrête ici
+          terminus, // la course s'arrête ici
         });
       }
     }
@@ -403,6 +544,7 @@ export function departuresAt(data, realtime, name, { quai = null, place = null }
 // Remplace les tracés en ligne droite par les tracés routiers (voir shapes.js)
 export function applySegments(data, segments) {
   data.segments = segments;
+  data.segLen = new Map(); // longueurs des tronçons (et horaires lissés des courses) à recalculer
   // Tronçons parcourus par chaque ligne (toutes variantes), envoyés à la page quand la ligne est affichée
   const keysByRoute = {};
   for (const t of data.trips.values()) {
@@ -466,44 +608,57 @@ export function roadPath(data, stopIds) {
   return hasKinds ? { coords, stopAt, kinds } : { coords, stopAt };
 }
 
-// Une course en entier : tous ses arrêts avec les heures corrigées par le temps réel (ms) et son tracé routier.
-// null si la course ne roule pas en ce moment (ni aujourd'hui ni dans la nuit de la veille).
+// Une course en entier : ses arrêts avec les heures les plus probables (ms, voir liveTimes) et son tracé routier.
+// Une course raccourcie (premiers ou derniers arrêts supprimés) ne garde que la partie parcourue ;
+// `skip` marque un arrêt supprimé que le bus traverse sans s'arrêter.
+// null si la course ne roule pas en ce moment (ni aujourd'hui ni dans la nuit de la veille), ou plus.
 export function tripDetail(data, realtime, tripId, date = new Date()) {
   const trip = data.trips.get(tripId);
   if (!trip) return null;
-  const { ymd, secs } = parisNow(date);
   const nowSec = date.getTime() / 1000;
-  const MARGIN = 3600;
-  for (const { services, t } of [
-    { services: data.servicesByDate.get(ymd), t: secs },
-    { services: data.servicesByDate.get(previousYmd(ymd)), t: secs + 86400 },
-  ]) {
+  for (const { services, t } of serviceDays(data, date)) {
     if (!services?.has(trip.serviceId) || t < trip.start - MARGIN || t > trip.end + MARGIN) continue;
-    const updates = realtime.get(trip.id);
-    const delays = updates ? stopDelays(trip, updates, nowSec, t) : null;
+    const lt = liveTimes(data, trip, realtime, nowSec, t);
+    if (!lt) return null;
     const r = data.routes[trip.routeId];
-    const stops = trip.stops.map((s, k) => {
+    const kept = trip.stops.slice(lt.first, lt.last + 1);
+    const stops = kept.map((s, j) => {
+      const k = lt.first + j;
       const p = data.stops[s.stopId];
-      const d = delays?.[k] ?? 0;
       return {
         stopId: s.stopId, name: p.name, lat: p.lat, lng: p.lon,
-        arr: Math.round((nowSec + (s.arr - t) + d) * 1000),
-        dep: Math.round((nowSec + (s.dep - t) + d) * 1000),
-        delay: delays ? Math.round(delays[k]) : null,
+        arr: Math.round(lt.times[k].arr * 1000),
+        dep: Math.round(lt.times[k].dep * 1000),
+        delay: lt.realtime ? Math.round(lt.delays[k]) : null,
+        ...(lt.times[k].skip && { skip: true }),
       };
     });
     return {
       id: trip.id, routeId: trip.routeId, line: r.name, color: r.color, textColor: r.textColor,
-      headsign: trip.headsign, realtime: !!delays, now: date.getTime(),
-      stops, ...roadPath(data, trip.stops.map((s) => s.stopId)),
+      headsign: trip.headsign, realtime: lt.realtime, now: date.getTime(),
+      stops, ...roadPath(data, kept.map((s) => s.stopId)),
     };
   }
   return null;
 }
 
+// Fraction de la distance parcourue après une fraction `x` du temps de trajet entre deux arrêts :
+// le véhicule accélère en quittant l'arrêt, roule, puis freine pour s'arrêter au suivant (profil trapézoïdal).
+// `accel`/`brake` : faux quand il ne s'arrête pas (arrêt supprimé traversé). `T` : durée du trajet (s).
+export function travelFraction(x, T, accel = true, brake = true, ramp = 8) {
+  const a = accel ? Math.min(0.4, ramp / Math.max(T, 1)) : 0;
+  const b = brake ? Math.min(0.4, ramp / Math.max(T, 1)) : 0;
+  const v = 1 / (1 - a / 2 - b / 2);
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  if (x < a) return (0.5 * v * x * x) / a;
+  if (x <= 1 - b) return v * (x - a / 2);
+  return 1 - (0.5 * v * (1 - x) * (1 - x)) / b;
+}
+
 // ---------- Véhicules autour d'un point (vue 3D) ----------
 // Position sur la route d'un véhicule à l'instant t (ms), d'après sa timeline et les tracés routiers.
-function roadPositionAt(data, timeline, t) {
+function roadPositionAt(data, timeline, t, mode) {
   let i = 0;
   while (i + 1 < timeline.length && timeline[i + 1].arr <= t) i++;
   const a = timeline[i];
@@ -512,7 +667,8 @@ function roadPositionAt(data, timeline, t) {
     const kind = b ? data.segmentKinds?.[`${a.stopId}|${b.stopId}`]?.[0] : null;
     return { lng: a.lng, lat: a.lat, bearing: b ? bearingDeg([a.lng, a.lat], [b.lng, b.lat]) : 0, kind: kind ?? 'ground' };
   }
-  const k = Math.min(1, Math.max(0, (t - a.dep) / Math.max(1, b.arr - a.dep)));
+  const T = Math.max(1, b.arr - a.dep);
+  const k = travelFraction((t - a.dep) / T, T / 1000, !a.skip, !b.skip, mode === 'metro' ? 12 : 8);
   const seg = data.segments?.[`${a.stopId}|${b.stopId}`];
   const pts = seg?.length > 1 ? seg.map(([lat, lng]) => [lng, lat]) : [[a.lng, a.lat], [b.lng, b.lat]];
   const cum = [0];
@@ -534,9 +690,9 @@ export function vehiclesNear(data, realtime, lng, lat, radius = 1500, aheadMs = 
   const { vehicles } = computePositions(data, realtime, date);
   const out = [];
   for (const v of vehicles) {
-    const p = roadPositionAt(data, v.timeline, now);
+    const p = roadPositionAt(data, v.timeline, now, v.mode);
     if (Math.hypot((p.lng - lng) * 70_800, (p.lat - lat) * 111_320) > radius) continue;
-    const q = roadPositionAt(data, v.timeline, now + aheadMs);
+    const q = roadPositionAt(data, v.timeline, now + aheadMs, v.mode);
     out.push({
       id: v.id, routeId: v.routeId, line: v.line, color: v.color, textColor: v.textColor, headsign: v.headsign, mode: v.mode,
       from: [p.lng, p.lat, p.bearing], to: [q.lng, q.lat, q.bearing], kind: p.kind, // tunnel / bridge / ground

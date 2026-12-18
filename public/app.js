@@ -2,7 +2,7 @@
 import * as maplibregl from '/vendor/maplibre/maplibre-gl.mjs';
 import { mapStyle, addShieldImages, addStopIcons } from '/mapStyle.js';
 
-const REFRESH_MS = 15000;  // le serveur est réinterrogé pour les nouvelles courses et les retards mis à jour
+const REFRESH_MS = 10000;  // le serveur est réinterrogé pour les nouvelles courses et les heures prévues mises à jour (Ilévia : toutes les 10 s)
 const PREFS_KEY = 'ilevia-carte-prefs-v2';
 const OLD_PREFS_KEY = 'ilevia-carte-prefs';
 const MOBILE = window.matchMedia('(max-width: 700px)');
@@ -592,24 +592,45 @@ function isMetroHub(name) {
   return state.metroHubs.has(name);
 }
 
-// Position d'un véhicule à l'instant `now`, d'après sa liste d'arrêts.
+// Fraction de la distance parcourue après une fraction `x` du temps de trajet entre deux arrêts :
+// le véhicule accélère en quittant l'arrêt, roule, puis freine pour s'arrêter au suivant (profil trapézoïdal).
+// `accel`/`brake` : faux quand il ne s'arrête pas (arrêt supprimé traversé). `T` : durée du trajet (s).
+function travelFraction(x, T, accel, brake, ramp) {
+  const a = accel ? Math.min(0.4, ramp / Math.max(T, 1)) : 0;
+  const b = brake ? Math.min(0.4, ramp / Math.max(T, 1)) : 0;
+  const v = 1 / (1 - a / 2 - b / 2);
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  if (x < a) return (0.5 * v * x * x) / a;
+  if (x <= 1 - b) return v * (x - a / 2);
+  return 1 - (0.5 * v * (1 - x) * (1 - x)) / b;
+}
+
+// Position d'un véhicule à l'instant `now`, d'après sa liste d'arrêts (heures calculées par le serveur, voir liveTimes).
+// `skip` : arrêt supprimé, que le véhicule traverse sans s'arrêter.
 function positionAt(v, now) {
   const tl = v.timeline;
-  const dwellAt = (s) => (v.mode !== 'metro' ? 0 : isMetroHub(s.name) ? METRO_HUB_DWELL_MS : METRO_DWELL_MS);
+  const dwellAt = (s) => (v.mode !== 'metro' || s.skip ? 0 : isMetroHub(s.name) ? METRO_HUB_DWELL_MS : METRO_DWELL_MS);
   const pad = (s) => Math.max(0, dwellAt(s) - (s.dep - s.arr)) / 2;
   const arrOf = (s) => s.arr - pad(s);
   const depOf = (s) => s.dep + pad(s);
+  const ramp = v.mode === 'metro' ? 12 : 8; // durée d'accélération et de freinage (s)
+  // Prochain arrêt desservi après l'arrêt i (pour l'affichage : on ne s'arrête pas aux arrêts supprimés)
+  const servedAfter = (i) => tl.slice(i + 1).find((s) => !s.skip) ?? tl[i + 1];
   for (let i = 0; i < tl.length; i++) {
     const a = tl[i];
     const b = tl[i + 1];
-    if (now <= depOf(a) || !b) {
-      return { lat: a.lat, lng: a.lng, heading: b ? bearing(a, b) : null, stopped: true, from: a, to: b, eta: b ? arrOf(b) - now : null, leaves: depOf(a) };
+    if ((now <= depOf(a) && !a.skip) || !b) {
+      const next = b && servedAfter(i);
+      return { lat: a.lat, lng: a.lng, heading: b ? bearing(a, b) : null, stopped: true, from: a, to: next, eta: next ? arrOf(next) - now : null, leaves: depOf(a) };
     }
     if (now < arrOf(b)) {
-      const k = Math.min(1, (now - depOf(a)) / Math.max(1, arrOf(b) - depOf(a)));
+      const T = Math.max(1, arrOf(b) - depOf(a));
+      const k = travelFraction((now - depOf(a)) / T, T / 1000, !a.skip, !b.skip, ramp);
+      const next = servedAfter(i);
       const seg = state.segments.get(`${a.stopId}|${b.stopId}`);
-      if (seg) return { ...alongRoad(seg, k), stopped: false, from: a, to: b, eta: arrOf(b) - now };
-      return { lat: a.lat + (b.lat - a.lat) * k, lng: a.lng + (b.lng - a.lng) * k, heading: bearing(a, b), stopped: false, from: a, to: b, eta: arrOf(b) - now };
+      const at = seg ? alongRoad(seg, k) : { lat: a.lat + (b.lat - a.lat) * k, lng: a.lng + (b.lng - a.lng) * k, heading: bearing(a, b) };
+      return { ...at, stopped: false, from: a, to: next, eta: arrOf(next) - now };
     }
   }
   const last = tl.at(-1);

@@ -482,14 +482,19 @@ function liveTarget(t) {
   const n = stops.length;
   if (t <= stops[0].dep) return { s: sd[0], v: 0, k: 0, wait: (stops[0].dep - t) / 1000 };
   if (t >= stops[n - 1].arr) return { s: sd[n - 1], v: 0, k: n - 1, wait: 0, ended: true };
+  // Dernier arrêt desservi atteint ; un arrêt supprimé (skip) est traversé sans s'arrêter
   let k = 0;
-  while (k + 1 < n - 1 && stops[k + 1].dep <= t) k++;
-  const T = (stops[k + 1].arr - stops[k].dep) / 1000;
-  const D = sd[k + 1] - sd[k];
+  for (let j = 1; j < n - 1; j++) if (!stops[j].skip && stops[j].arr <= t) k = j;
+  let next = k + 1;
+  while (next < n - 1 && stops[next].skip) next++;
+  // À l'arrêt jusqu'à l'heure de départ (le serveur donne aux bus un temps d'arrêt avant le départ annoncé)
+  if (t < stops[k].dep) return { s: sd[k], v: 0, k, next, wait: (stops[k].dep - t) / 1000 };
+  const T = (stops[next].arr - stops[k].dep) / 1000;
+  const D = sd[next] - sd[k];
   const tau = (t - stops[k].dep) / 1000;
-  if (T <= 1 || D <= 0) return { s: sd[k + 1], v: 0, k: k + 1, wait: 0 };
-  const w = Math.min(10, 0.15 * T);           // arrêt en station
-  if (tau < w) return { s: sd[k], v: 0, k, wait: w - tau };
+  if (T <= 1 || D <= 0) return { s: sd[next], v: 0, k: next, next: Math.min(next + 1, n - 1), wait: 0 };
+  const w = stops[k].arr < stops[k].dep ? 0 : Math.min(10, 0.15 * T); // arrêt en station, sauf si les horaires en prévoient déjà un
+  if (tau < w) return { s: sd[k], v: 0, k, next, wait: w - tau };
   const M = T - w;                             // temps de roulage
   const ta = Math.min(8, M / 3);               // durée d'accélération (et de freinage)
   const vmax = D / (M - ta);
@@ -498,7 +503,7 @@ function liveTarget(t) {
   if (u < ta) { s = 0.5 * (vmax / ta) * u * u; v = (vmax / ta) * u; }
   else if (u < M - ta) { s = 0.5 * vmax * ta + vmax * (u - ta); v = vmax; }
   else { const r = M - u; s = D - 0.5 * (vmax / ta) * r * r; v = (vmax / ta) * r; }
-  return { s: sd[k] + s, v, k, wait: 0 };
+  return { s: sd[k] + s, v, k, next, wait: 0 };
 }
 
 // Le bus affiché rattrape en douceur sa position calculée (les retards changent toutes les 15 s),
@@ -518,7 +523,7 @@ function liveStep(dt) {
 
 function liveHud() {
   const { stops } = sim.trip;
-  const { k, wait, ended } = sim.live ?? liveTarget(serverNow());
+  const { k, wait, ended, next: nx = k + 1 } = sim.live ?? liveTarget(serverNow());
   const now = serverNow();
   const nextLabel = document.getElementById('nextLabel');
   const nextStop = document.getElementById('nextStop');
@@ -540,8 +545,8 @@ function liveHud() {
     nextStop.textContent = stops[k].name;
     nextDist.textContent = `départ dans ${Math.ceil(wait)} s`;
   } else {
-    const next = stops[k + 1];
-    const d = sim.path.stopDist[k + 1] - sim.s;
+    const next = stops[nx];
+    const d = sim.path.stopDist[nx] - sim.s;
     const eta = Math.max(0, Math.round((next.arr - now) / 1000));
     nextLabel.textContent = 'Prochain arrêt';
     nextStop.textContent = next.name;
@@ -564,9 +569,9 @@ function dashboardInfo() {
   const n = path.stops.length;
   let atStop, next, stops;
   if (sim.mode === 'live') {
-    const { k, wait, ended } = sim.live ?? liveTarget(serverNow());
+    const { k, wait, ended, next: nx = k + 1 } = sim.live ?? liveTarget(serverNow());
     atStop = wait > 0 || !!ended;
-    next = Math.min(n - 1, atStop ? k : k + 1);
+    next = Math.min(n - 1, atStop ? k : nx);
     stops = sim.trip.stops;
   } else {
     atStop = sim.dwell > 0 && sim.nextStop > 0;

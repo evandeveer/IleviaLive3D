@@ -54,20 +54,25 @@ function liveTarget(t) {
   const n = stops.length;
   if (t <= stops[0].dep) return { s: sd[0], v: 0, k: 0, wait: (stops[0].dep - t) / 1000 };
   if (t >= stops[n - 1].arr) return { s: sd[n - 1], v: 0, k: n - 1, wait: 0, ended: true };
+  // Dernier arrêt desservi atteint ; un arrêt supprimé (skip) est traversé sans s'arrêter
   let k = 0;
-  while (k + 1 < n - 1 && stops[k + 1].dep <= t) k++;
-  const T = (stops[k + 1].arr - stops[k].dep) / 1000;
-  const D = sd[k + 1] - sd[k];
+  for (let j = 1; j < n - 1; j++) if (!stops[j].skip && stops[j].arr <= t) k = j;
+  let next = k + 1;
+  while (next < n - 1 && stops[next].skip) next++;
+  // À l'arrêt jusqu'à l'heure de départ (le serveur donne aux bus un temps d'arrêt avant le départ annoncé)
+  if (t < stops[k].dep) return { s: sd[k], v: 0, k, next, wait: (stops[k].dep - t) / 1000 };
+  const T = (stops[next].arr - stops[k].dep) / 1000;
+  const D = sd[next] - sd[k];
   const tau = (t - stops[k].dep) / 1000;
-  if (T <= 1 || D <= 0) return { s: sd[k + 1], v: 0, k: k + 1, wait: 0 };
-  const w = Math.min(10, 0.15 * T);
-  if (tau < w) return { s: sd[k], v: 0, k, wait: w - tau };
+  if (T <= 1 || D <= 0) return { s: sd[next], v: 0, k: next, next: Math.min(next + 1, n - 1), wait: 0 };
+  const w = stops[k].arr < stops[k].dep ? 0 : Math.min(10, 0.15 * T); // arrêt en station, sauf si les horaires en prévoient déjà un
+  if (tau < w) return { s: sd[k], v: 0, k, next, wait: w - tau };
   const M = T - w, ta = Math.min(8, M / 3), vmax = D / (M - ta), u = tau - w;
   let s, v;
   if (u < ta) { s = 0.5 * (vmax / ta) * u * u; v = (vmax / ta) * u; }
   else if (u < M - ta) { s = 0.5 * vmax * ta + vmax * (u - ta); v = vmax; }
   else { const r = M - u; s = D - 0.5 * (vmax / ta) * r * r; v = (vmax / ta) * r; }
-  return { s: sd[k] + s, v, k, wait: 0 };
+  return { s: sd[k] + s, v, k, next, wait: 0 };
 }
 
 async function loadVehicles(pick) {
@@ -187,13 +192,13 @@ function placeCamera(dt) {
 // ---------- Tableau de bord ----------
 function hud() {
   const { stops } = st.trip;
-  const { k, wait, ended } = st.live ?? liveTarget(serverNow());
+  const { k, wait, ended, next: nx = k + 1 } = st.live ?? liveTarget(serverNow());
   const set = (id, t) => { document.getElementById(id).textContent = t; };
   if (ended) { set('nextLabel', 'Terminus'); set('nextStop', stops.at(-1).name); set('nextDist', 'course terminée'); }
   else if (wait > 0) { set('nextLabel', 'À l\'arrêt'); set('nextStop', stops[k].name); set('nextDist', `départ dans ${Math.ceil(wait)} s`); }
   else {
-    const d = st.path.stopDist[k + 1] - st.s;
-    set('nextLabel', 'Prochain arrêt'); set('nextStop', stops[k + 1].name);
+    const d = st.path.stopDist[nx] - st.s;
+    set('nextLabel', 'Prochain arrêt'); set('nextStop', stops[nx].name);
     set('nextDist', d > 950 ? `${(d / 1000).toFixed(1)} km` : `${Math.round(d / 10) * 10} m`);
   }
   const ref = stops[Math.min(k + 1, stops.length - 1)];

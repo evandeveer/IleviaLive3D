@@ -29,7 +29,10 @@ const VENDOR = {
   tiles: path.join(import.meta.dirname, 'node_modules', '3d-tiles-renderer', 'build'),       // tuiles 3D Google
 };
 const RELOAD_MS = 6 * 60 * 60 * 1000;  // GTFS statique
-const REALTIME_MS = 30 * 1000;          // flux temps réel
+// Flux temps réel : Ilévia le met à jour toutes les 10 s environ, mais il a déjà 20 à 30 s quand on le lit.
+// On le relit en arrière-plan toutes les 10 s ; une requête n'attend la lecture que si les données ont plus d'une minute.
+const REALTIME_MS = 10 * 1000;
+const REALTIME_WAIT_MS = 60 * 1000;
 
 if (!API_KEY) console.warn('⚠ GOOGLE_MAPS_API_KEY manquante : crée un fichier .env (voir .env.example).');
 
@@ -59,9 +62,10 @@ async function ready() {
       .finally(() => { loading = null; });
   }
   const { fetchedAt } = getRealtime();
-  if (!fetchedAt || Date.now() - fetchedAt.getTime() > REALTIME_MS) {
+  const age = fetchedAt ? Date.now() - fetchedAt.getTime() : Infinity;
+  if (age > REALTIME_MS) {
     rtLoading ??= refreshRealtime().finally(() => { rtLoading = null; });
-    await rtLoading;
+    if (age > REALTIME_WAIT_MS) await rtLoading;
   }
   return data;
 }
@@ -127,7 +131,7 @@ async function api(req, res, url) {
   const data = await ready();
   if (url.pathname === '/api/vehicles') {
     const rt = getRealtime();
-    return sendJson(req, res, { ...computePositions(data, rt.trips, new Date(), routesParam(url)), realtimeAt: rt.fetchedAt });
+    return sendJson(req, res, { ...computePositions(data, rt, new Date(), routesParam(url)), realtimeAt: rt.feedTime ? rt.feedTime * 1000 : null });
   }
   if (url.pathname === '/api/network') {
     return sendJson(req, res, { lines: data.lines.map(lineInfo), categories: CATEGORIES, places: placesOf(data) });
@@ -151,10 +155,10 @@ async function api(req, res, url) {
     const lng = Number(url.searchParams.get('lng'));
     const lat = Number(url.searchParams.get('lat'));
     if (!Number.isFinite(lng) || !Number.isFinite(lat)) { res.writeHead(400); return res.end('lng et lat requis'); }
-    return sendJson(req, res, vehiclesNear(data, getRealtime().trips, lng, lat, Math.min(3000, Number(url.searchParams.get('r')) || 1500)));
+    return sendJson(req, res, vehiclesNear(data, getRealtime(), lng, lat, Math.min(3000, Number(url.searchParams.get('r')) || 1500)));
   }
   if (url.pathname === '/api/trip') {
-    const result = tripDetail(data, getRealtime().trips, url.searchParams.get('id') ?? '');
+    const result = tripDetail(data, getRealtime(), url.searchParams.get('id') ?? '');
     if (!result) { res.writeHead(404); return res.end('Course terminée ou inconnue'); }
     // ?elev=1 : altitude du sol en chaque point du tracé (vue 3D Google)
     if (url.searchParams.get('elev')) result.elev = await elevationsFor(result.coords);
@@ -167,7 +171,7 @@ async function api(req, res, url) {
     return sendJson(req, res, result);
   }
   if (url.pathname === '/api/departures') {
-    const result = departuresAt(data, getRealtime().trips, url.searchParams.get('stop') ?? '', {
+    const result = departuresAt(data, getRealtime(), url.searchParams.get('stop') ?? '', {
       quai: url.searchParams.get('quai'), place: url.searchParams.get('place'),
     });
     if (!result) { res.writeHead(404); return res.end('Arrêt inconnu'); }
