@@ -21,6 +21,8 @@ const state = {
   homonyms: new Set(),       // noms portés par plusieurs arrêts
   metroHubs: null,           // stations de métro où l'arrêt est plus long (calculé au premier besoin)
   clockOffset: 0,
+  traffic: {},               // "arrêtA|arrêtB" -> bouchons en cours [[début (m), fin (m), s perdues par m]] (HERE)
+  trafficAt: null,           // heure de la lecture du trafic
   counts: {},
   prefs: null,               // { visible: Set, favorites: Set, stations, realtimeOnly }
   filter: '',
@@ -541,6 +543,8 @@ async function refresh() {
     return;
   }
   state.clockOffset = payload.now - Date.now(); // écart d'horloge navigateur / serveur
+  state.traffic = payload.traffic ?? {};
+  state.trafficAt = payload.trafficAt;
 
   const seen = new Set();
   for (const v of payload.vehicles) {
@@ -630,10 +634,13 @@ function positionAt(v, now) {
       const x = (now - depOf(a)) / T;
       const key = `${a.stopId}|${b.stopId}`;
       const seg = state.segments.get(key);
-      // Bus : ralentit aux feux, aux stops et dans les virages (motion.js). Métro : site propre, profil simple.
+      // Bus : ralentit aux feux, aux stops, dans les virages et les bouchons (motion.js). Métro : site propre, profil simple.
       const k = v.mode === 'metro'
         ? travelFraction(x, T / 1000, !a.skip, !b.skip, ramp)
-        : roadFraction(key, seg?.pts ?? [[a.lat, a.lng], [b.lat, b.lng]], seg?.signals, x, T / 1000, !a.skip, !b.skip);
+        : roadFraction({
+          key, pts: seg?.pts ?? [[a.lat, a.lng], [b.lat, b.lng]], signals: seg?.signals,
+          traffic: state.traffic[key], version: state.trafficAt,
+        }, x, T / 1000, !a.skip, !b.skip);
       const next = servedAfter(i);
       const at = seg ? alongRoad(seg, k) : { lat: a.lat + (b.lat - a.lat) * k, lng: a.lng + (b.lng - a.lng) * k, heading: bearing(a, b) };
       return { ...at, stopped: false, from: a, to: next, eta: arrOf(next) - now };

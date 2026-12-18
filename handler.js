@@ -10,6 +10,7 @@ import { buildMetroSegments } from './metro.js';
 import { elevationsFor } from './elevation.js';
 import { buildSegments } from './shapes.js';
 import { loadSignals, signalsOnSegments } from './signals.js';
+import { refreshTraffic, trafficFor, trafficVersion } from './traffic.js';
 import { refreshRealtime, getRealtime } from './realtime.js';
 
 const API_KEY = process.env.GOOGLE_MAPS_API_KEY || '';
@@ -78,6 +79,7 @@ async function ready() {
     rtLoading ??= refreshRealtime().finally(() => { rtLoading = null; });
     if (age > REALTIME_WAIT_MS) await rtLoading;
   }
+  refreshTraffic(data); // bouchons : relus en arrière-plan toutes les 3 minutes au plus
   return data;
 }
 
@@ -142,7 +144,16 @@ async function api(req, res, url) {
   const data = await ready();
   if (url.pathname === '/api/vehicles') {
     const rt = getRealtime();
-    return sendJson(req, res, { ...computePositions(data, rt, new Date(), routesParam(url)), realtimeAt: rt.feedTime ? rt.feedTime * 1000 : null });
+    const positions = computePositions(data, rt, new Date(), routesParam(url));
+    // Bouchons sur les tronçons que ces véhicules vont parcourir
+    const keys = new Set();
+    for (const v of positions.vehicles) v.timeline.forEach((s, i) => { if (i) keys.add(`${v.timeline[i - 1].stopId}|${s.stopId}`); });
+    return sendJson(req, res, {
+      ...positions,
+      realtimeAt: rt.feedTime ? rt.feedTime * 1000 : null,
+      traffic: trafficFor(data, keys),
+      trafficAt: trafficVersion() || null,
+    });
   }
   if (url.pathname === '/api/network') {
     return sendJson(req, res, { lines: data.lines.map(lineInfo), categories: CATEGORIES, places: placesOf(data) });

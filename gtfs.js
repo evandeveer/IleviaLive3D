@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { roadFraction } from './public/motion.js';
+import { trafficFor, trafficVersion } from './traffic.js';
 
 const GTFS_URL = 'https://media.ilevia.fr/opendata/gtfs.zip';
 const CACHE_DIR = process.env.CACHE_DIR || path.join(import.meta.dirname, 'cache');
@@ -674,7 +675,10 @@ function roadPositionAt(data, timeline, t, mode) {
   const x = (t - a.dep) / T;
   const k = mode === 'metro'
     ? travelFraction(x, T / 1000, !a.skip, !b.skip, 12)
-    : roadFraction(key, seg?.length > 1 ? seg : [[a.lat, a.lng], [b.lat, b.lng]], data.segmentSignals?.[key], x, T / 1000, !a.skip, !b.skip);
+    : roadFraction({
+      key, pts: seg?.length > 1 ? seg : [[a.lat, a.lng], [b.lat, b.lng]], signals: data.segmentSignals?.[key],
+      traffic: trafficFor(data, [key])[key], version: trafficVersion(),
+    }, x, T / 1000, !a.skip, !b.skip);
   const pts = seg?.length > 1 ? seg.map(([lat, lng]) => [lng, lat]) : [[a.lng, a.lat], [b.lng, b.lat]];
   const cum = [0];
   for (let j = 1; j < pts.length; j++) cum.push(cum[j - 1] + Math.hypot((pts[j][0] - pts[j - 1][0]) * 70.8, (pts[j][1] - pts[j - 1][1]) * 111.2));

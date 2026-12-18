@@ -23,8 +23,9 @@ const meters = (a, b) => Math.hypot((b[1] - a[1]) * 70_800, (b[0] - a[0]) * 111_
 const heading = (a, b) => (Math.atan2((b[1] - a[1]) * 70.8, (b[0] - a[0]) * 111.2) * 180) / Math.PI;
 const turn = (h1, h2) => Math.abs((((h2 - h1) % 360) + 540) % 360 - 180);
 
-// Temps perdu dans chaque case du tronçon (indépendant de la durée du trajet)
-function lossProfile(pts, signals, accel, brake) {
+// Temps perdu dans chaque case du tronçon (indépendant de la durée du trajet).
+// `traffic` : bouchons en cours (HERE) [[début (m), fin (m), secondes perdues par mètre], ...]
+function lossProfile(pts, signals, traffic, accel, brake) {
   const cum = [0];
   for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + meters(pts[i - 1], pts[i]));
   const L = Math.max(1, cum.at(-1));
@@ -56,6 +57,8 @@ function lossProfile(pts, signals, accel, brake) {
     spread(line - BEFORE_M, line, (d * (1 - WAIT_SHARE)) / 2, 'up');
     spread(line, line + AFTER_M, (d * (1 - WAIT_SHARE)) / 2, 'down');
   }
+  // Bouchons : le bus y avance à la vitesse du trafic, là où il est ralenti et pas ailleurs
+  for (const [from, to, perM] of traffic ?? []) spread(from, to, (to - from) * perM, 'flat');
 
   // Virages : cap de la route au milieu de chaque case, comparé 10 m avant et 10 m après
   const caps = new Float64Array(n);
@@ -95,16 +98,17 @@ const profiles = new Map();
 const timelines = new Map();
 
 // Fraction de la longueur du tronçon parcourue après une fraction `x` (0 à 1) du temps de trajet.
-// `key` : identifiant du tronçon (pour le cache) ; `pts` : tracé [[lat, lng], ...] ; `signals` : [[m, type], ...] ;
+// Tronçon : `key` (identifiant, pour le cache), `pts` (tracé [[lat, lng], ...]), `signals` ([[m, type], ...]),
+// `traffic` (bouchons en cours, ou rien) et `version` (heure de la lecture du trafic, qui change le profil).
 // `T` : durée du trajet (s) ; `accel` / `brake` : faux quand le bus ne s'arrête pas (arrêt supprimé traversé).
-export function roadFraction(key, pts, signals, x, T, accel = true, brake = true) {
+export function roadFraction({ key, pts, signals, traffic, version }, x, T, accel = true, brake = true) {
   if (x <= 0) return 0;
   if (x >= 1) return 1;
-  const pk = `${key}|${accel ? 1 : 0}${brake ? 1 : 0}`;
+  const pk = `${key}|${accel ? 1 : 0}${brake ? 1 : 0}|${traffic?.length ? version : ''}`;
   let p = profiles.get(pk);
   if (!p) {
     if (profiles.size > 20_000) { profiles.clear(); timelines.clear(); }
-    profiles.set(pk, (p = lossProfile(pts, signals, accel, brake)));
+    profiles.set(pk, (p = lossProfile(pts, signals, traffic, accel, brake)));
   }
   const tk = `${pk}|${Math.round(T)}`;
   let tl = timelines.get(tk);
