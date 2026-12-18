@@ -54,35 +54,43 @@ export async function buildSegments(data, onUpdate) {
 
   const osm = await osmRoutes(busRoutes.map((r) => r.name), data);
   const osrm = readJson(OSRM_CACHE, {});
-  const assemble = () => assembleSegments(data, patterns, osm, osrm, busRoutes);
+  // Portion d'itinéraire OSM entre deux arrêts d'une ligne, calculée une seule fois (c'est le plus long du démarrage)
+  const cuts = new Map();
+  const fromOsm = (ref, idA, idB) => {
+    if (!osm[ref]) return null;
+    const k = `${ref}|${idA}|${idB}`;
+    if (!cuts.has(k)) {
+      const a = data.stops[idA];
+      const b = data.stops[idB];
+      cuts.set(k, cutFromRoutes(osm[ref], [a.lat, a.lon], [b.lat, b.lon]));
+    }
+    return cuts.get(k);
+  };
+  const assemble = () => assembleSegments(data, patterns, fromOsm, osrm, busRoutes, osm);
+  if (process.env.OFFLINE_SHAPES) return assemble(); // en ligne : pas de calcul OSRM, inutile de chercher les manques
 
   // Tronçons qui n'ont ni tracé OSM ni tracé OSRM en cache
   const todo = [...patterns.values()].filter(({ ref, ids }) => ids.slice(0, -1).some((id, i) => {
-    const key = `${id}|${ids[i + 1]}`;
-    if (osrm[key]) return false;
-    const a = data.stops[id];
-    const b = data.stops[ids[i + 1]];
-    return !(osm[ref] && cutFromRoutes(osm[ref], [a.lat, a.lon], [b.lat, b.lon]));
+    if (osrm[`${id}|${ids[i + 1]}`]) return false;
+    return !fromOsm(ref, id, ids[i + 1]);
   }));
-  if (todo.length && !process.env.OFFLINE_SHAPES) {
+  if (todo.length) {
     console.log(`Calcul en arrière-plan de ${todo.length} parcours avec OSRM (lignes ou tronçons absents d'OpenStreetMap)…`);
     osrmSegments(todo.map((p) => p.ids), data, osrm).then(() => onUpdate?.(assemble()));
   }
   return assemble();
 }
 
-function assembleSegments(data, patterns, osm, osrm, busRoutes) {
+function assembleSegments(data, patterns, fromOsm, osrm, busRoutes, osm) {
   const segments = {};
   const stats = { osm: 0, osrm: 0, straight: 0 };
   for (const { ref, ids } of patterns.values()) {
     ids.slice(0, -1).forEach((id, i) => {
       const key = `${id}|${ids[i + 1]}`;
       if (segments[key]) return;
-      const a = data.stops[id];
-      const b = data.stops[ids[i + 1]];
-      const fromOsm = osm[ref] && cutFromRoutes(osm[ref], [a.lat, a.lon], [b.lat, b.lon]);
-      if (fromOsm) { segments[key] = fromOsm; stats.osm++; return; }
-      if (osrm[key] && !isDetour(osrm[key], a, b)) { segments[key] = osrm[key]; stats.osrm++; return; }
+      const cut = fromOsm(ref, id, ids[i + 1]);
+      if (cut) { segments[key] = cut; stats.osm++; return; }
+      if (osrm[key] && !isDetour(osrm[key], data.stops[id], data.stops[ids[i + 1]])) { segments[key] = osrm[key]; stats.osrm++; return; }
       stats.straight++;
     });
   }
@@ -180,12 +188,21 @@ function snap(p, line, cum) {
 // une autre rue), et le tracé dessiné reliait les deux en ligne droite à travers les maisons.
 // La longueur ne départage que les passages équivalents (boucle de terminus qui repasse devant l'arrêt).
 const OFFSET_WEIGHT = 10; // 1 m d'écart à l'arrêt « coûte » 10 m de trajet
+const cumOf = new WeakMap(); // polyligne -> distance cumulée à chaque point (calculée une fois par polyligne)
+function cumulative(line) {
+  let cum = cumOf.get(line);
+  if (!cum) {
+    cum = [0];
+    for (let i = 1; i < line.length; i++) cum.push(cum[i - 1] + km(line[i - 1], line[i]));
+    cumOf.set(line, cum);
+  }
+  return cum;
+}
 function cutFromRoutes(lines, a, b) {
   const direct = km(a, b);
   let best = null;
   for (const line of lines) {
-    const cum = [0];
-    for (let i = 1; i < line.length; i++) cum.push(cum[i - 1] + km(line[i - 1], line[i]));
+    const cum = cumulative(line);
     for (const sa of snap(a, line, cum)) {
       for (const sb of snap(b, line, cum)) {
         const len = sb.pos - sa.pos;

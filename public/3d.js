@@ -766,6 +766,9 @@ function photoOthers() {
 
 // Bascule Simplifié / Photo (choix mémorisé ; la 3D Google ne se charge qu'à la première activation)
 const RENDER_KEY = 'ilevia-3d-rendu';
+// Rendu Photo choisi lors de la dernière visite : la 3D Google (et le modèle du bus) se charge dès maintenant,
+// en même temps que les données du réseau, au lieu d'attendre la réponse du serveur (longue à son réveil)
+if (localStorage.getItem(RENDER_KEY) === 'photo') photo.init().catch(() => {});
 async function setRender(render) {
   document.querySelectorAll('[data-render]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.render === render)));
   if (render === 'photo') {
